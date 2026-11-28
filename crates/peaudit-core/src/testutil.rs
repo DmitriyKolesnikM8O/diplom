@@ -16,6 +16,12 @@ const HEADERS_SIZE: usize = 0x200;
 /// Size of the single `.text` section.
 const RAW_SIZE: usize = 0x200;
 
+/// File alignment used by the generated image.
+const FILE_ALIGNMENT: usize = RAW_SIZE;
+
+/// File offset of the `DanS` block in an image that has a Rich header.
+const RICH_START: usize = 0x80;
+
 /// Number of data directories in a generated image.
 const DIRECTORY_COUNT: u32 = 16;
 
@@ -33,6 +39,8 @@ pub struct PeBuilder {
     directories_offset: usize,
     sections_offset: usize,
     optional_size: usize,
+    rich_offset: Option<usize>,
+    dans_offset: Option<usize>,
 }
 
 impl PeBuilder {
@@ -127,6 +135,8 @@ impl PeBuilder {
             directories_offset,
             sections_offset,
             optional_size,
+            rich_offset: None,
+            dans_offset: None,
         }
     }
 
@@ -247,6 +257,121 @@ impl PeBuilder {
         self.optional_size
     }
 
+    /// Returns the file offset of the `Rich` marker, if the image has one.
+    #[must_use]
+    pub fn rich_offset(&self) -> Option<usize> {
+        self.rich_offset
+    }
+
+    /// Returns the file offset of the `DanS` block, if the image has one.
+    #[must_use]
+    pub fn dans_offset(&self) -> Option<usize> {
+        self.dans_offset
+    }
+
+    /// Adds a valid Rich header with `entries` and returns the builder.
+    ///
+    /// The key is the checksum the production algorithm computes, so the
+    /// resulting header validates. Call this **before** patching fields: the
+    /// insertion shifts the PE headers and rewrites `e_lfanew`, `SizeOfHeaders`
+    /// and the section's `PointerToRawData`.
+    ///
+    /// # Panics
+    ///
+    /// The builder is always well formed, so the method does not panic; an
+    /// impossible internal state leaves the image unchanged.
+    #[must_use]
+    pub fn with_rich(self, entries: &[(u32, u32)]) -> Self {
+        self.insert_rich(entries, None)
+    }
+
+    /// Adds a Rich header whose key is forced to `key`.
+    ///
+    /// The entries are masked with `key`, but the checksum is computed from the
+    /// bytes, so a key different from the checksum produces the
+    /// `PE-RICH-001` fixture.
+    #[must_use]
+    pub fn with_rich_key(self, entries: &[(u32, u32)], key: u32) -> Self {
+        self.insert_rich(entries, Some(key))
+    }
+
+    fn insert_rich(mut self, entries: &[(u32, u32)], key: Option<u32>) -> Self {
+        use crate::pe::rich;
+
+        let old = core::mem::take(&mut self.bytes);
+        let Some(old_dos) = old.get(..dos::DOS_HEADER_SIZE) else {
+            self.bytes = old;
+            return self;
+        };
+        let Some(old_headers) = old.get(dos::DOS_HEADER_SIZE..HEADERS_SIZE) else {
+            self.bytes = old;
+            return self;
+        };
+        let Some(old_data) = old.get(HEADERS_SIZE..) else {
+            self.bytes = old;
+            return self;
+        };
+
+        let rich_offset = RICH_START
+            .saturating_add(rich::DANS_BLOCK_SIZE)
+            .saturating_add(entries.len().saturating_mul(rich::ENTRY_SIZE));
+        let new_pe_offset = align_up(rich_offset.saturating_add(rich::RICH_BLOCK_SIZE), 8);
+        let delta = new_pe_offset.saturating_sub(self.pe_offset);
+
+        let mut bytes = Vec::with_capacity(old.len().saturating_add(delta));
+        bytes.extend_from_slice(old_dos);
+        bytes.resize(RICH_START, 0);
+        bytes.extend_from_slice(&rich::DANS_MAGIC.to_le_bytes());
+        bytes.resize(RICH_START + rich::DANS_BLOCK_SIZE, 0);
+        for &(comp_id, count) in entries {
+            bytes.extend_from_slice(&comp_id.to_le_bytes());
+            bytes.extend_from_slice(&count.to_le_bytes());
+        }
+        bytes.extend_from_slice(&rich::RICH_MAGIC);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.resize(new_pe_offset, 0);
+        bytes.extend_from_slice(old_headers);
+
+        let checksum = rich::compute_checksum(&bytes, RICH_START, rich_offset, 0).unwrap_or(0);
+        let chosen = key.unwrap_or(checksum);
+        for offset in (RICH_START..rich_offset).step_by(4) {
+            let Some(word) = read_u32(&bytes, offset) else {
+                continue;
+            };
+            write_u32(&mut bytes, offset, word ^ chosen);
+        }
+        write_u32(&mut bytes, rich_offset.saturating_add(4), chosen);
+
+        let headers_end = new_pe_offset.saturating_add(HEADERS_SIZE.saturating_sub(self.pe_offset));
+        let headers_size = align_up(headers_end, FILE_ALIGNMENT);
+        bytes.resize(headers_size, 0);
+        bytes.extend_from_slice(old_data);
+
+        let optional_offset = self.optional_offset.saturating_add(delta);
+        let sections_offset = self.sections_offset.saturating_add(delta);
+        write_u32(&mut bytes, dos::E_LFANEW_OFFSET, new_pe_offset as u32);
+        write_u32(
+            &mut bytes,
+            optional_offset.saturating_add(optional::SIZE_OF_HEADERS_OFFSET),
+            headers_size as u32,
+        );
+        write_u32(
+            &mut bytes,
+            sections_offset.saturating_add(section::POINTER_TO_RAW_DATA_OFFSET),
+            headers_size as u32,
+        );
+
+        self.bytes = bytes;
+        self.pe_offset = new_pe_offset;
+        self.coff_offset = self.coff_offset.saturating_add(delta);
+        self.optional_offset = optional_offset;
+        self.directories_offset = self.directories_offset.saturating_add(delta);
+        self.sections_offset = sections_offset;
+        self.rich_offset = Some(rich_offset);
+        self.dans_offset = Some(RICH_START);
+        self
+    }
+
     /// Overwrites bytes at `offset`, returning `false` if the range is invalid.
     pub fn patch_bytes(&mut self, offset: usize, value: &[u8]) -> bool {
         let Some(end) = offset.checked_add(value.len()) else {
@@ -280,11 +405,36 @@ impl PeBuilder {
     }
 }
 
+/// Rounds `value` up to the next multiple of `alignment`.
+fn align_up(value: usize, alignment: usize) -> usize {
+    if alignment == 0 {
+        return value;
+    }
+    value.div_ceil(alignment).saturating_mul(alignment)
+}
+
+/// Reads a little-endian `u32`, returning [`None`] when it is out of bounds.
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    let array: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(u32::from_le_bytes(array))
+}
+
+/// Writes a little-endian `u32`, ignoring an out-of-bounds offset.
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    let Some(end) = offset.checked_add(4) else {
+        return;
+    };
+    if let Some(slot) = bytes.get_mut(offset..end) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{HEADERS_SIZE, PeBuilder, RAW_SIZE};
+    use super::{HEADERS_SIZE, PeBuilder, RAW_SIZE, RICH_START};
     use crate::limits::Limits;
-    use crate::pe::{PeFile, coff, dos, optional, section};
+    use crate::pe::{ParseState, PeFile, coff, dos, optional, section};
 
     #[test]
     fn generated_pe32_is_valid() {
@@ -354,5 +504,47 @@ mod tests {
         assert_eq!(builder.len(), len);
         builder.truncate(10);
         assert_eq!(builder.len(), 10);
+    }
+
+    #[test]
+    fn a_rich_header_is_valid_and_parseable() {
+        let entries = [(0x0001_0000u32, 0x0554u32), (0x0103_72D3, 0x0004)];
+        let builder = PeBuilder::pe32().with_rich(&entries);
+
+        assert_eq!(builder.dans_offset(), Some(RICH_START));
+        assert_eq!(
+            builder.rich_offset(),
+            Some(RICH_START + 16 + entries.len() * 8)
+        );
+
+        let file = PeFile::parse(builder.bytes(), &Limits::default());
+        assert!(file.diagnostics.is_empty(), "{:?}", file.diagnostics);
+        assert_eq!(file.state(), ParseState::Complete);
+
+        let rich = file.rich.expect("rich header");
+        assert_eq!(rich.key, rich.checksum.expect("checksum"));
+        assert_eq!(rich.entries.len(), entries.len());
+        assert_eq!(rich.trailing_bytes, 0);
+        assert!(!rich.dans_zeroed);
+    }
+
+    #[test]
+    fn a_forced_rich_key_breaks_the_checksum() {
+        let builder = PeBuilder::pe32().with_rich_key(&[(0x0001_0000, 0x0554)], 0xDEAD_BEEF);
+        let file = PeFile::parse(builder.bytes(), &Limits::default());
+
+        let rich = file.rich.expect("rich header");
+        assert_eq!(rich.key, 0xDEAD_BEEF);
+        assert_eq!(rich.checksum_matches(), Some(false));
+    }
+
+    #[test]
+    fn a_pe32plus_image_with_rich_still_parses() {
+        let builder = PeBuilder::pe32plus().with_rich(&[(0x0001_0000, 0x0554)]);
+        let file = PeFile::parse(builder.bytes(), &Limits::default());
+
+        assert!(file.diagnostics.is_empty(), "{:?}", file.diagnostics);
+        assert_eq!(file.state(), ParseState::Complete);
+        assert!(file.rich.is_some());
     }
 }

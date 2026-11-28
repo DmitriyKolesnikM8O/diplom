@@ -4,7 +4,7 @@
 > Источник — `RuleMeta` каждого правила в `crates/peaudit-core/src/analysis/rules/`.
 > Каталог-бэклог (что ещё планируется) — `materials/rules_catalog.md`.
 
-Всего правил: 15.
+Всего правил: 21.
 
 | ID | Severity | Confidence | Profiles | Правило |
 |---|---|---|---|---|
@@ -23,6 +23,12 @@
 | `PE-SEC-007` | high | high | security | Секция одновременно записываемая и исполняемая |
 | `PE-SEC-012` | high | high | spec, loader, security | Сырые данные секции внутри заголовков |
 | `PE-SEC-013` | medium | high | spec, security | Хвостовые пустые секции |
+| `PE-RICH-001` | medium | high | security | Невалидный ключ Rich |
+| `PE-RICH-002` | medium | high | security | Зануление Rich-заголовка |
+| `PE-RICH-004` | low | medium | security | Несогласованные build ID |
+| `PE-RICH-005` | high | high | spec, loader, security | Rich-блок перекрывает PE-заголовок |
+| `PE-RICH-006` | low | high | security | Абсурдное число записей Rich |
+| `PE-RICH-007` | low | medium | security | Разрыв между Rich и PE-заголовком |
 
 ## PE-COFF-001 — Аномальное число секций
 
@@ -173,3 +179,63 @@ PointerToRawData меньше SizeOfHeaders: объявленные данные
 - **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
 
 В конце таблицы объявлены секции с нулевыми VirtualSize и SizeOfRawData. Они ничего не отображают, но входят в NumberOfSections: инструменты, читающие таблицу целиком, и инструменты, останавливающиеся на первой пустой секции, увидят разное число секций. Это классический приём расхождения парсеров.
+
+## PE-RICH-001 — Невалидный ключ Rich
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Ключ в конце Rich-блока должен совпадать с checksum, вычисленным по DOS-заглушке и записям. Несовпадение означает, что блок изменили после сборки: убрали или подменили записи, перенесли блок. Легитимный линкер такого не делает.
+
+## PE-RICH-002 — Зануление Rich-заголовка
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Ключ равен нулю или сигнатура DanS заменена нулями. Оба варианта означают намеренную попытку убрать сведения о сборке: загрузчик Rich не читает, поэтому файл продолжает работать, а атрибуция теряется.
+
+## PE-RICH-004 — Несогласованные build ID
+
+- **Severity:** low
+- **Confidence:** medium
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Линкер агрегирует записи по comp.id, поэтому одно значение не должно встречаться дважды, а count не должен быть нулевым. Дубликаты и нулевые счётчики появляются, когда блок правят вручную: добавляют записи, чтобы подделать отпечаток инструментов, или обнуляют часть полей.
+
+## PE-RICH-005 — Rich-блок перекрывает PE-заголовок
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Конец Rich-блока заходит за e_lfanew, то есть блок пересекается с PE-сигнатурой или COFF-заголовком. Такой файл не мог быть создан линкером: блок либо дописан поверх заголовков, либо e_lfanew уменьшен, чтобы спрятать настоящую точку входа разбора.
+
+## PE-RICH-006 — Абсурдное число записей Rich
+
+- **Severity:** low
+- **Confidence:** high
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Блок объявляет больше десяти тысяч записей. Реальный Rich-заголовок содержит единицы или десятки записей; огромное число означает, что e_lfanew или положение Rich подобраны так, чтобы раздуть разбор, либо блок сфабрикован. Модель хранит только безопасное число записей, но истинный размер виден здесь.
+
+## PE-RICH-007 — Разрыв между Rich и PE-заголовком
+
+- **Severity:** low
+- **Confidence:** medium
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Между концом Rich-блока и PE-сигнатурой лежат ненулевые байты. Линкер дополняет этот промежуток нулями; данные в нём не отображаются и не проверяются, поэтому туда удобно дописать строку, второй заголовок или полезную нагрузку.

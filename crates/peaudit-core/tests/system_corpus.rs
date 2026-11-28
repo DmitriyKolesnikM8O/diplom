@@ -114,6 +114,11 @@ fn system_corpus_parses_without_errors() {
     let mut high_entropy_sections = 0usize;
     let mut total_sections = 0usize;
     let mut total_directories = 0usize;
+    let mut rich_headers = 0usize;
+    let mut rich_mismatches = 0usize;
+    let mut rich_zeroed = 0usize;
+    let mut rich_truncated = 0usize;
+    let mut rich_max_entries = 0usize;
     let mut findings_total = 0usize;
     let mut finding_ids: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut finding_examples: Vec<String> = Vec::new();
@@ -160,6 +165,20 @@ fn system_corpus_parses_without_errors() {
             checksums_set += 1;
             if derived.checksum.is_consistent() == Some(false) {
                 checksum_mismatches += 1;
+            }
+        }
+
+        if let Some(rich) = &file.rich {
+            rich_headers += 1;
+            rich_max_entries = rich_max_entries.max(rich.entry_slots);
+            if rich.dans_zeroed {
+                rich_zeroed += 1;
+            }
+            if rich.truncated {
+                rich_truncated += 1;
+            }
+            if rich.checksum_matches() == Some(false) {
+                rich_mismatches += 1;
             }
         }
 
@@ -227,6 +246,10 @@ fn system_corpus_parses_without_errors() {
     println!("  sections with truncated raw data: {truncated_sections}");
     println!("  sections with entropy >= 7.0 bits/byte: {high_entropy_sections}");
     println!("  checksums set: {checksums_set}, mismatches: {checksum_mismatches}");
+    println!(
+        "  rich headers: {rich_headers}, mismatches: {rich_mismatches}, zeroed: {rich_zeroed}, \
+         truncated: {rich_truncated}, max entries: {rich_max_entries}"
+    );
     println!("  findings: {findings_total}");
     for (id, count) in &finding_ids {
         println!("  {id}: {count}");
@@ -262,6 +285,10 @@ fn system_corpus_parses_without_errors() {
     assert_eq!(
         checksum_mismatches, 0,
         "a stored checksum does not match the computed one on real binaries"
+    );
+    assert_eq!(
+        rich_mismatches, 0,
+        "a Rich checksum does not validate on real binaries"
     );
     assert_eq!(
         truncated_sections, 0,

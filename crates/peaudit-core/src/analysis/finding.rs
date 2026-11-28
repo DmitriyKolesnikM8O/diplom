@@ -128,6 +128,12 @@ pub enum Category {
     OptionalHeader,
     /// Section table and section contents.
     Section,
+    /// Rich header in the DOS stub.
+    Rich,
+    /// Data outside the sections: overlay and certificate table.
+    Overlay,
+    /// Byte-distribution measurements of the file or a section.
+    Entropy,
 }
 
 impl Category {
@@ -139,6 +145,9 @@ impl Category {
             Self::Coff => "coff",
             Self::OptionalHeader => "optional",
             Self::Section => "section",
+            Self::Rich => "rich",
+            Self::Overlay => "overlay",
+            Self::Entropy => "entropy",
         }
     }
 }

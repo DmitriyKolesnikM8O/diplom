@@ -27,6 +27,7 @@ pub mod coff;
 pub mod dos;
 pub mod optional;
 pub mod overlay;
+pub mod rich;
 pub mod rva;
 pub mod section;
 
@@ -41,6 +42,7 @@ pub use coff::CoffHeader;
 pub use dos::DosHeader;
 pub use optional::{DataDirectory, OptionalHeader};
 pub use overlay::{DataRegion, OverlayInfo};
+pub use rich::{RichEntry, RichHeader};
 pub use rva::{RvaMapping, RvaResolution, RvaStrategy};
 pub use section::SectionHeader;
 
@@ -116,6 +118,11 @@ pub struct PeFile {
     pub directories: Vec<DataDirectory>,
     /// Section table entries that were read.
     pub sections: Vec<SectionHeader>,
+    /// The Rich header, present when the file carries a genuine one.
+    ///
+    /// The block is not part of the loader's model: Windows ignores it, so a
+    /// file without one is perfectly valid.
+    pub rich: Option<RichHeader>,
     /// File offsets of each structure.
     pub offsets: StructureOffsets,
     /// Parse-level problems, in the order they were found.
@@ -224,6 +231,9 @@ impl Parser<'_> {
             // The out-of-range diagnostic was recorded while checking e_lfanew.
             return;
         }
+        // The Rich header lives between the DOS stub and the PE signature, so
+        // it is parsed before the signature even when the signature is broken.
+        self.parse_rich(pe_offset);
         if !self.parse_pe_signature(pe_offset) {
             return;
         }
@@ -304,6 +314,18 @@ impl Parser<'_> {
             let error = ParseError::out_of_bounds(offset, "e_lfanew");
             self.report_error(codes::DOS_PE_OFFSET_OUT_OF_RANGE, error);
         }
+    }
+
+    fn parse_rich(&mut self, pe_offset: usize) {
+        let Some(rich) = rich::RichHeader::parse(self.data, pe_offset) else {
+            return;
+        };
+        if rich.entry_slots > rich::MAX_ENTRIES {
+            let error = ParseError::limit_exceeded(rich.offset, "Rich entry count")
+                .with_values(rich::MAX_ENTRIES as u64, rich.entry_slots as u64);
+            self.report_error(codes::LIMIT_EXCEEDED, error);
+        }
+        self.file.rich = Some(rich);
     }
 
     fn parse_pe_signature(&mut self, offset: usize) -> bool {

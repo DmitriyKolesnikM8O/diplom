@@ -19,6 +19,7 @@ static RULES: LazyLock<Vec<&'static dyn Rule>> = LazyLock::new(|| {
     all.extend_from_slice(rules::coff::RULES);
     all.extend_from_slice(rules::optional::RULES);
     all.extend_from_slice(rules::section::RULES);
+    all.extend_from_slice(rules::rich::RULES);
     all
 });
 
@@ -70,7 +71,7 @@ mod tests {
         let last = ids.last().copied();
 
         assert_eq!(first, Some("PE-COFF-001"));
-        assert_eq!(last, Some("PE-SEC-013"));
+        assert_eq!(last, Some("PE-RICH-007"));
     }
 
     #[test]

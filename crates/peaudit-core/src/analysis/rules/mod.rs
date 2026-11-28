@@ -1,8 +1,9 @@
 //! The rules that ship with `peaudit`.
 //!
 //! Each module covers one structure: COFF header, optional header, section
-//! table. Rules are independent functions over [`crate::analysis::rule::AnalysisContext`]
-//! and never read each other's output.
+//! table, Rich header. Rules are independent functions over
+//! [`crate::analysis::rule::AnalysisContext`] and never read each other's
+//! output.
 //!
 //! A rule must not repeat a parser diagnostic (ADR-0005). Conditions the parser
 //! already reports — a missing `MZ`, a mismatched optional header size, an
@@ -11,6 +12,7 @@
 
 pub mod coff;
 pub mod optional;
+pub mod rich;
 pub mod section;
 
 use crate::analysis::registry;

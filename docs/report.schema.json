@@ -18,7 +18,7 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "enum": ["1.0"]
+      "enum": ["1.1"]
     },
     "tool": { "$ref": "#/definitions/tool" },
     "file": { "$ref": "#/definitions/file" },
@@ -141,7 +141,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["dos", "coff", "optional", "section"]
+          "enum": ["dos", "coff", "optional", "section", "rich", "overlay", "entropy"]
         },
         "profiles": {
           "type": "array",
