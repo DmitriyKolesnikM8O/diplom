@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/DmitriyKolesnikM8O/diplom/docs/report.schema.json",
   "title": "peaudit report",
-  "description": "Machine-readable analysis report, schema version 1.0. The same input bytes and options produce a byte-identical document: there are no timestamps and no unordered collections.",
+  "description": "Machine-readable analysis report, schema version 1.2. The same input bytes and options produce a byte-identical document: there are no timestamps and no unordered collections.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,7 +18,7 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "enum": ["1.1"]
+      "enum": ["1.2"]
     },
     "tool": { "$ref": "#/definitions/tool" },
     "file": { "$ref": "#/definitions/file" },
@@ -235,13 +235,36 @@
     "entropy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["file", "sections"],
+      "required": ["file", "window", "overlay", "sections"],
       "properties": {
         "file": { "type": "number", "minimum": 0, "maximum": 8 },
+        "window": { "$ref": "#/definitions/window_entropy" },
+        "overlay": { "$ref": "#/definitions/overlay_entropy" },
         "sections": {
           "type": "array",
           "items": { "$ref": "#/definitions/section_entropy" }
         }
+      }
+    },
+    "window_entropy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "max", "offset", "high", "windows"],
+      "properties": {
+        "size": { "type": "integer", "minimum": 0 },
+        "max": { "type": "number", "minimum": 0, "maximum": 8 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 },
+        "windows": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "overlay_entropy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entropy", "size"],
+      "properties": {
+        "entropy": { "type": "number", "minimum": 0, "maximum": 8 },
+        "size": { "type": "integer", "minimum": 0 }
       }
     },
     "section_entropy": {

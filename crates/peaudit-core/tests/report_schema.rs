@@ -116,6 +116,7 @@ fn findings_are_sorted_by_severity_then_id() {
             "PE-SEC-012",
             "PE-OPT-002",
             "PE-OPT-008",
+            "PE-OVL-001",
         ]
     );
 }

@@ -120,6 +120,9 @@ fn system_corpus_parses_without_errors() {
     let mut rich_truncated = 0usize;
     let mut rich_max_entries = 0usize;
     let mut findings_total = 0usize;
+    let mut structural_findings = 0usize;
+    let mut entropy_findings = 0usize;
+    let mut files_with_entropy = 0usize;
     let mut finding_ids: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut finding_examples: Vec<String> = Vec::new();
 
@@ -138,7 +141,7 @@ fn system_corpus_parses_without_errors() {
         total_sections += file.sections.len();
         total_directories += file.directories.len();
 
-        let derived = Derived::compute(&bytes, &file);
+        let derived = Derived::compute(&bytes, &file, &limits);
         if let Some(headers) = derived.headers_size {
             if !headers.covers_headers() {
                 header_mismatches += 1;
@@ -192,12 +195,20 @@ fn system_corpus_parses_without_errors() {
             rule.evaluate(&context, &mut collected);
         }
         findings_total += collected.len();
+        let mut file_has_entropy = false;
         for finding in collected.as_slice() {
             *finding_ids.entry(finding.id).or_default() += 1;
+            if finding.id.starts_with("PE-ENT-") {
+                entropy_findings += 1;
+                file_has_entropy = true;
+            } else {
+                structural_findings += 1;
+            }
             if finding_examples.len() < 20 {
                 finding_examples.push(format!("{name}: {} — {}", finding.id, finding.message));
             }
         }
+        files_with_entropy += usize::from(file_has_entropy);
 
         for diagnostic in &file.diagnostics {
             if diagnostic.severity() == DiagSeverity::Error {
@@ -251,6 +262,9 @@ fn system_corpus_parses_without_errors() {
          truncated: {rich_truncated}, max entries: {rich_max_entries}"
     );
     println!("  findings: {findings_total}");
+    println!(
+        "  structural: {structural_findings}, entropy: {entropy_findings} on {files_with_entropy} files"
+    );
     for (id, count) in &finding_ids {
         println!("  {id}: {count}");
     }
@@ -295,9 +309,21 @@ fn system_corpus_parses_without_errors() {
         "a section declares more raw data than the file holds on real binaries"
     );
     assert_eq!(
-        findings_total,
+        structural_findings,
         0,
-        "rules fire on real binaries; every hit is a false positive until proven otherwise:\n{}",
+        "structural rules fire on real binaries; every hit is a false positive until proven \
+         otherwise:\n{}",
+        finding_examples.join("\n")
+    );
+    // Entropy is a measurement, not a verdict: compressed resources and packed
+    // code in a real system directory legitimately reach the thresholds. The
+    // check therefore allows a small share of files instead of demanding zero,
+    // and fails only when the signal spreads (`materials/rules_catalog.md`,
+    // section 9).
+    assert!(
+        files_with_entropy * 100 <= files.len() * 2,
+        "entropy findings on {files_with_entropy} of {} files exceed 2%:\n{}",
+        files.len(),
         finding_examples.join("\n")
     );
 

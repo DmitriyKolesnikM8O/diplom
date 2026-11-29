@@ -29,12 +29,12 @@
 ## 2. Пример
 
 Фрагмент реального отчёта для «грязной» фикстуры из `tests/report_schema.rs`
-(показана одна находка из пяти; `references` сокращены до спецификации).
+(показана одна находка из шести; `references` сокращены до спецификации).
 Значения можно перепроверить: это вывод `analyze`, а не иллюстрация.
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "tool": { "name": "peaudit", "version": "0.1.0" },
   "file": {
     "size": 1024,
@@ -82,6 +82,8 @@
     "checksum": { "stored": 4660, "computed": 48997, "consistent": false },
     "entropy": {
       "file": 0.4559,
+      "window": { "size": 4096, "max": 0.0, "offset": 0, "high": 0, "windows": 0 },
+      "overlay": { "entropy": 0.0, "size": 384 },
       "sections": [
         {
           "index": 0,
@@ -113,7 +115,7 @@
 
 | Поле | Тип | Смысл |
 |---|---|---|
-| `schema_version` | string | `"1.1"`; часть контракта, а не метаданные сборки |
+| `schema_version` | string | `"1.2"`; часть контракта, а не метаданные сборки |
 | `tool` | object | `name` и `version` инструмента |
 | `file` | object | `size` всегда; `path`, `sha256`, `sha1`, `md5` — по наличию |
 | `parse` | object | `status`, `format`, `machine`, `diagnostics` |
@@ -175,10 +177,21 @@
 | `image` | `declared`, `computed` | `SizeOfImage` против `align_up(max(VA + VS))` |
 | `overlay` | `leading`, `certificate`, `trailing` | разбиение хвоста вокруг подписи |
 | `checksum` | `stored`, `computed`, `consistent` | `CheckSum` и сумма по файлу |
-| `entropy` | `file`, `sections[]` | энтропия Шеннона; у секции ещё `truncated` и `high` |
+| `entropy` | `file`, `window`, `overlay`, `sections[]` | энтропия Шеннона: файла, лучшего окна, overlay и каждой секции |
 
 Отсутствующая область overlay представлена объектом с `offset: null` и
 `size: 0`: форма не меняется, потребителю не нужен особый случай.
+
+`entropy.window` — профиль скользящего окна размером `limits.max_entropy_window`
+(по умолчанию 4096 байт): `max` — лучшая энтропия, `offset` — её смещение,
+`high` — сколько окон достигли порога всплеска, `windows` — сколько окон
+оценено. Сканируется только первые 16 МиБ (`Derived::MAX_WINDOW_SCAN`): проход
+стоит один логарифм на байт, и огромный файл не должен превращать триаж в
+бенчмарк. `size: 0` означает, что окно отключено или файл короче окна.
+
+`entropy.overlay` измеряет данные вне образа как один поток (области до и после
+таблицы сертификатов складываются). При отсутствии overlay `size: 0`, а
+`entropy: 0.0`.
 
 `checksum.consistent` — это буквальное сравнение `stored == computed`. Поэтому
 при `stored: 0` (поле не заполнено) оно равно `false`, хотя правило `PE-OPT-008`

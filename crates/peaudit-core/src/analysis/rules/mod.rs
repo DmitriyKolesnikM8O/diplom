@@ -1,7 +1,8 @@
 //! The rules that ship with `peaudit`.
 //!
 //! Each module covers one structure: COFF header, optional header, section
-//! table, Rich header. Rules are independent functions over
+//! table, Rich header, overlay and byte-distribution measurements. Rules are
+//! independent functions over
 //! [`crate::analysis::rule::AnalysisContext`] and never read each other's
 //! output.
 //!
@@ -11,7 +12,9 @@
 //! implemented as rules, even though `materials/rules_catalog.md` lists them.
 
 pub mod coff;
+pub mod entropy;
 pub mod optional;
+pub mod overlay;
 pub mod rich;
 pub mod section;
 
@@ -112,7 +115,7 @@ pub(crate) mod test_support {
     /// Runs one rule over raw bytes.
     pub fn run_bytes(rule: &dyn Rule, bytes: &[u8]) -> Findings {
         let file = PeFile::parse(bytes, &Limits::default());
-        let derived = Derived::compute(bytes, &file);
+        let derived = Derived::compute(bytes, &file, &Limits::default());
         let ctx = AnalysisContext {
             data: bytes,
             file: &file,

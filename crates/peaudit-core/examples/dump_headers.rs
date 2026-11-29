@@ -24,11 +24,12 @@ fn main() -> ExitCode {
         }
     };
 
-    let file = PeFile::parse(&bytes, &Limits::default());
+    let limits = Limits::default();
+    let file = PeFile::parse(&bytes, &limits);
     println!("file: {path} ({} bytes)", bytes.len());
     println!("state: {}", file.state());
 
-    let derived = Derived::compute(&bytes, &file);
+    let derived = Derived::compute(&bytes, &file, &limits);
 
     if let Some(dos) = file.dos {
         println!("dos: e_lfanew = {:#x}", dos.pe_offset);

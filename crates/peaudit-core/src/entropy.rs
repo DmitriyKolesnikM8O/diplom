@@ -35,8 +35,34 @@ pub fn shannon_entropy(data: &[u8]) -> f64 {
     entropy_from_counts(&counts, data.len())
 }
 
+/// Shannon entropy of the concatenation of `regions`, in bits per byte.
+///
+/// Used where a structure is split in the file but has to be judged as one
+/// blob: the overlay before and after the certificate table, for example.
+/// Counting is done once over all regions, so the result is the entropy of the
+/// joined bytes without allocating them.
+#[must_use]
+pub fn shannon_entropy_regions(regions: &[&[u8]]) -> f64 {
+    let mut counts = [0u64; 256];
+    let mut len = 0usize;
+    for region in regions {
+        for &byte in *region {
+            if let Some(slot) = counts.get_mut(usize::from(byte)) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+        len = len.saturating_add(region.len());
+    }
+
+    if len == 0 {
+        return 0.0;
+    }
+
+    entropy_from_counts(&counts, len)
+}
+
 /// Entropy summary of one buffer.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct EntropyProfile {
     /// Entropy of the whole buffer, in bits per byte.
     pub overall: f64,
@@ -236,7 +262,7 @@ impl WindowState {
 
 #[cfg(test)]
 mod tests {
-    use super::{EntropyProfile, WindowState, shannon_entropy};
+    use super::{EntropyProfile, WindowState, shannon_entropy, shannon_entropy_regions};
 
     const EPSILON: f64 = 1e-9;
 
@@ -463,6 +489,30 @@ mod tests {
                 profile.max_window
             );
         }
+    }
+
+    #[test]
+    fn regions_are_measured_as_one_buffer() {
+        let first: Vec<u8> = (0..=127u8).collect();
+        let second: Vec<u8> = (128..=255u8).collect();
+        let joined: Vec<u8> = (0..=255u8).collect();
+
+        assert_close(
+            shannon_entropy_regions(&[&first, &second]),
+            shannon_entropy(&joined),
+        );
+        assert_close(shannon_entropy_regions(&[&joined]), 8.0);
+    }
+
+    #[test]
+    fn regions_of_identical_bytes_have_zero_entropy() {
+        assert_close(shannon_entropy_regions(&[&[0u8; 16], &[0u8; 32]]), 0.0);
+    }
+
+    #[test]
+    fn an_empty_region_list_has_zero_entropy() {
+        assert_close(shannon_entropy_regions(&[]), 0.0);
+        assert_close(shannon_entropy_regions(&[&[]]), 0.0);
     }
 
     #[test]

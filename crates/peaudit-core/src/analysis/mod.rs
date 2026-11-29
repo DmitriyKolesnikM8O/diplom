@@ -59,7 +59,7 @@ pub fn analyze(data: &[u8], options: &AnalysisOptions) -> Report {
 #[must_use]
 pub fn analyze_with(data: &[u8], options: &AnalysisOptions, rules: &[&dyn Rule]) -> Report {
     let file = PeFile::parse(data, &options.limits);
-    let derived = Derived::compute(data, &file);
+    let derived = Derived::compute(data, &file, &options.limits);
 
     let context = AnalysisContext {
         data,

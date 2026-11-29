@@ -4,7 +4,7 @@
 > Источник — `RuleMeta` каждого правила в `crates/peaudit-core/src/analysis/rules/`.
 > Каталог-бэклог (что ещё планируется) — `materials/rules_catalog.md`.
 
-Всего правил: 21.
+Всего правил: 32.
 
 | ID | Severity | Confidence | Profiles | Правило |
 |---|---|---|---|---|
@@ -29,6 +29,17 @@
 | `PE-RICH-005` | high | high | spec, loader, security | Rich-блок перекрывает PE-заголовок |
 | `PE-RICH-006` | low | high | security | Абсурдное число записей Rich |
 | `PE-RICH-007` | low | medium | security | Разрыв между Rich и PE-заголовком |
+| `PE-OVL-001` | info | high | security | Overlay присутствует |
+| `PE-OVL-002` | medium | medium | security | Высокая энтропия overlay |
+| `PE-OVL-003` | high | high | security | Исполняемый или архивный заголовок в overlay |
+| `PE-OVL-004` | medium | high | spec, security | Конфликт overlay с таблицей сертификатов |
+| `PE-OVL-005` | medium | high | security | Огромный overlay |
+| `PE-OVL-006` | high | high | security | Вложенный PE в overlay |
+| `PE-ENT-001` | low | medium | security | Высокая энтропия файла |
+| `PE-ENT-002` | medium | medium | security | Высокая энтропия секции |
+| `PE-ENT-003` | medium | medium | security | Всплеск энтропии в скользящем окне |
+| `PE-ENT-004` | medium | low | security | Упакованный код |
+| `PE-ENT-005` | info | medium | security | Аномально низкая энтропия кода |
 
 ## PE-COFF-001 — Аномальное число секций
 
@@ -239,3 +250,113 @@ PointerToRawData меньше SizeOfHeaders: объявленные данные
 - **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
 
 Между концом Rich-блока и PE-сигнатурой лежат ненулевые байты. Линкер дополняет этот промежуток нулями; данные в нём не отображаются и не проверяются, поэтому туда удобно дописать строку, второй заголовок или полезную нагрузку.
+
+## PE-OVL-001 — Overlay присутствует
+
+- **Severity:** info
+- **Confidence:** high
+- **Category:** overlay
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+После последней секции (и вне таблицы сертификатов) лежат данные. Загрузчик их не отображает, поэтому они не могут сломать образ и не проверяются при разборе заголовков. Само по себе наличие overlay — метрика: так выглядят инсталляторы и самораспаковывающиеся архивы; значение имеет содержимое, которое проверяют следующие правила.
+
+## PE-OVL-002 — Высокая энтропия overlay
+
+- **Severity:** medium
+- **Confidence:** medium
+- **Category:** overlay
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Байты вне образа имеют энтропию выше 7.0 бит на байт при размере больше килобайта. Так выглядит зашифрованный или сжатый полезный груз: распределение близко к равномерному, и восстановить структуру без распаковки нельзя. Сжатый ресурс в overlay даёт то же значение, поэтому уверенность средняя.
+
+## PE-OVL-003 — Исполняемый или архивный заголовок в overlay
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** overlay
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Данные вне образа начинаются с сигнатуры другого файла: MZ, PE, ELF, ZIP, 7z или RAR. Это уже не «данные после секций», а второй файл, дописанный к образу. Загрузчик его не увидит, а извлечь и запустить может любой распаковщик — типичная схема доставки.
+
+## PE-OVL-004 — Конфликт overlay с таблицей сертификатов
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** overlay
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Таблица сертификатов выходит за конец файла или пересекается с данными вне образа. Спецификация требует, чтобы она лежала после секций и входила в файл целиком: подпись, которая обрезана или наложена на overlay, не проверяется, а данные под ней можно подменить, не меняя оглавление подписи.
+
+## PE-OVL-005 — Огромный overlay
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** overlay
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Данные вне образа занимают больше половины файла и больше мегабайта. Образ при этом может быть крошечным: всё остальное — груз, который загрузчик не видит. Для инсталлятора это норма, для исполняемого файла с одной секцией — признак того, что полезная часть лежит в хвосте.
+
+## PE-OVL-006 — Вложенный PE в overlay
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** overlay
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+В первых мегабайтах данных вне образа по ненулевому смещению найдена сигнатура PE или пара MZ с корректным e_lfanew и PE-заголовком. Это готовый исполняемый файл внутри файла: его достаточно вырезать, чтобы получить отдельный образ. Легитимные инсталляторы тоже так делают, поэтому находка требует контекста, но структурно это сокрытие.
+
+## PE-ENT-001 — Высокая энтропия файла
+
+- **Severity:** low
+- **Confidence:** medium
+- **Category:** entropy
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Энтропия всего файла выше 7.2 бит на байт. Так выглядит упакованный или зашифрованный образ: код сжат в один поток, и распределение байт близко к равномерному. Легитимные инсталляторы и самораспаковывающиеся архивы дают то же значение, поэтому находка — сигнал присмотреться, а не приговор.
+
+## PE-ENT-002 — Высокая энтропия секции
+
+- **Severity:** medium
+- **Confidence:** medium
+- **Category:** entropy
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Секция больше 4 КиБ имеет энтропию выше 7.2 бит на байт. Сжатый или зашифрованный код неотличим по распределению байт от случайного, а большой объём исключает совпадение. Для секции ресурсов уверенность понижена: сжатые ресурсы — обычное дело, но и они заслуживают взгляда.
+
+## PE-ENT-003 — Всплеск энтропии в скользящем окне
+
+- **Severity:** medium
+- **Confidence:** medium
+- **Category:** entropy
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+В скользящем окне исполняемой секции энтропия достигает 7.8 бит на байт. Обычный машинный код такой однородности не даёт; так выглядит зашифрованный или сжатый блок, вставленный в код. Данные вне кода (ресурсы, .rdata) проверяются отдельно: сжатые ресурсы — норма, и смешивать их с кодом значило бы выдавать ложные срабатывания. Смещение окна показывает, где искать.
+
+## PE-ENT-004 — Упакованный код
+
+- **Severity:** medium
+- **Confidence:** low
+- **Category:** entropy
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Секция кода имеет высокую энтропию, а секции данных — низкую. При обычной упаковке сжимают весь образ, и данные выглядят так же случайно, как код; картина «шумный код рядом с обычными данными» означает, что сжат только код или в него встроен зашифрованный блок.
+
+## PE-ENT-005 — Аномально низкая энтропия кода
+
+- **Severity:** info
+- **Confidence:** medium
+- **Category:** entropy
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Секция .text почти целиком заполнена нулями. Настоящий код так не выглядит: либо секция объявлена ради размера и адресов, либо код лежит в другом месте и загружается во время работы. В обоих случаях карта секций перестаёт описывать то, что выполняется.

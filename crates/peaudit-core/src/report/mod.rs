@@ -14,7 +14,6 @@ use serde::Serialize;
 use crate::analysis::finding::Finding;
 use crate::analysis::scoring::Verdicts;
 use crate::derived::Derived;
-use crate::entropy::shannon_entropy;
 use crate::hash::{HashSelection, hash_file, hex_digest};
 use crate::limits::Limits;
 use crate::pe::PeFile;
@@ -24,7 +23,7 @@ use crate::pe::PeFile;
 /// A breaking change bumps the major part; a new optional field bumps the minor
 /// part. The value is part of the JSON document, so a consumer can refuse a
 /// report it does not understand.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "1.2";
 
 /// A complete analysis of one file.
 #[derive(Debug, Clone, Serialize)]
@@ -84,7 +83,7 @@ impl Report {
             parse: ParseInfo::build(file),
             verdicts,
             findings,
-            metrics: Metrics::build(data, file, derived),
+            metrics: Metrics::build(file, derived),
             limits: LimitsInfo::from_limits(limits),
         }
     }
@@ -193,7 +192,7 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    fn build(data: &[u8], file: &PeFile, derived: &Derived) -> Self {
+    fn build(file: &PeFile, derived: &Derived) -> Self {
         let headers = derived.headers_size;
         let image = derived.image_size;
         let checksum = &derived.checksum;
@@ -218,7 +217,18 @@ impl Metrics {
                 consistent: checksum.is_consistent(),
             },
             entropy: EntropyMetrics {
-                file: round4(shannon_entropy(data)),
+                file: round4(derived.file_entropy),
+                window: WindowMetrics {
+                    size: derived.window_entropy.window_size,
+                    max: round4(derived.window_entropy.max_window),
+                    offset: derived.window_entropy.max_window_offset as u64,
+                    high: derived.window_entropy.windows_above_threshold,
+                    windows: derived.window_entropy.windows,
+                },
+                overlay: OverlayEntropyMetrics {
+                    entropy: round4(derived.overlay_entropy.entropy),
+                    size: derived.overlay_entropy.size,
+                },
                 sections: derived
                     .section_entropy
                     .iter()
@@ -309,13 +319,46 @@ pub struct ChecksumMetrics {
     pub consistent: Option<bool>,
 }
 
-/// Entropy of the file and of every parsed section.
+/// Entropy of the file, of the sliding window and of the overlay.
 #[derive(Debug, Clone, Serialize)]
 pub struct EntropyMetrics {
     /// Shannon entropy of the whole file, in bits per byte.
     pub file: f64,
+    /// Highest-entropy sliding window over the scanned prefix.
+    pub window: WindowMetrics,
+    /// Entropy of the overlay regions taken together.
+    pub overlay: OverlayEntropyMetrics,
     /// One entry per parsed section, in table order.
     pub sections: Vec<SectionEntropyMetrics>,
+}
+
+/// Highest-entropy sliding window.
+///
+/// `size` is `0` when the window pass is disabled or the file is shorter than
+/// one window; every other field is then `0` as well.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WindowMetrics {
+    /// Window size in bytes.
+    pub size: usize,
+    /// Highest entropy observed in any window.
+    pub max: f64,
+    /// File offset of the first window with [`WindowMetrics::max`].
+    pub offset: u64,
+    /// Number of windows at or above the spike threshold.
+    pub high: usize,
+    /// Number of windows evaluated.
+    pub windows: usize,
+}
+
+/// Entropy of the overlay.
+///
+/// `size` is `0` when the file has no overlay, and `entropy` is then `0.0`.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct OverlayEntropyMetrics {
+    /// Shannon entropy of the overlay bytes, in bits per byte.
+    pub entropy: f64,
+    /// Number of overlay bytes measured.
+    pub size: u64,
 }
 
 /// Entropy of one section.

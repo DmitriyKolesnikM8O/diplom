@@ -19,8 +19,22 @@
 //! "is this section packed" must not rescan the file, and two rules must not
 //! disagree because they scanned different ranges.
 
-use crate::entropy::{HIGH_ENTROPY_THRESHOLD, shannon_entropy};
+use crate::entropy::{
+    EntropyProfile, HIGH_ENTROPY_THRESHOLD, shannon_entropy, shannon_entropy_regions,
+};
+use crate::limits::Limits;
 use crate::pe::{ChecksumInfo, DataRegion, OverlayInfo, PeFile, SectionHeader};
+
+/// Entropy at or above which a sliding window is reported as a spike.
+pub const WINDOW_ENTROPY_THRESHOLD: f64 = 7.8;
+
+/// Largest prefix of the file scanned for entropy spikes, in bytes.
+///
+/// The window pass costs one logarithm per byte, so a hostile 512 MiB input
+/// would turn a triage run into a benchmark. The prefix is enough to find a
+/// payload appended to a real image; a file larger than this is already
+/// reported by its overall entropy.
+pub const MAX_WINDOW_SCAN: usize = 16 * 1024 * 1024;
 
 /// The already parsed model, plus the values computed from it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -36,16 +50,29 @@ pub struct Derived {
     pub checksum: ChecksumInfo,
     /// Entropy of every parsed section, in table order.
     pub section_entropy: Vec<SectionEntropy>,
+    /// Shannon entropy of the whole file, in bits per byte.
+    pub file_entropy: f64,
+    /// Sliding-window entropy profile of the file prefix.
+    pub window_entropy: EntropyProfile,
+    /// Entropy of the overlay regions taken together.
+    pub overlay_entropy: OverlayEntropy,
 }
 
 impl Derived {
     /// Computes every derived value for `data`.
+    ///
+    /// `limits` supplies the entropy window size; zero disables the window pass,
+    /// as in [`EntropyProfile::compute`].
     #[must_use]
-    pub fn compute(data: &[u8], file: &PeFile) -> Self {
+    pub fn compute(data: &[u8], file: &PeFile, limits: &Limits) -> Self {
+        let overlay = OverlayInfo::compute(data, file);
+        let regions = overlay_regions(data, &overlay);
+        let scanned = data.get(..MAX_WINDOW_SCAN.min(data.len())).unwrap_or(data);
+
         Self {
             headers_size: HeadersSize::compute(file),
             image_size: ImageSize::compute(file),
-            overlay: OverlayInfo::compute(data, file),
+            overlay,
             checksum: ChecksumInfo::compute(data, file),
             section_entropy: file
                 .sections
@@ -53,6 +80,16 @@ impl Derived {
                 .enumerate()
                 .map(|(index, section)| measure_section(data, index, section))
                 .collect(),
+            file_entropy: shannon_entropy(data),
+            window_entropy: EntropyProfile::compute(
+                scanned,
+                limits.max_entropy_window,
+                WINDOW_ENTROPY_THRESHOLD,
+            ),
+            overlay_entropy: OverlayEntropy {
+                entropy: shannon_entropy_regions(&regions),
+                size: overlay.total_size(),
+            },
         }
     }
 
@@ -61,6 +98,32 @@ impl Derived {
     pub fn section(&self, index: usize) -> Option<&SectionEntropy> {
         self.section_entropy.get(index)
     }
+}
+
+/// Entropy of the overlay, measured over every overlay region at once.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct OverlayEntropy {
+    /// Shannon entropy, in bits per byte; `0.0` when there is no overlay.
+    pub entropy: f64,
+    /// Number of overlay bytes measured.
+    pub size: u64,
+}
+
+/// Slices of the file that belong to the overlay, in file order.
+fn overlay_regions<'a>(data: &'a [u8], overlay: &OverlayInfo) -> Vec<&'a [u8]> {
+    let mut regions = Vec::new();
+    for region in [overlay.leading, overlay.trailing].into_iter().flatten() {
+        let (Some(start), Some(end)) = (
+            usize::try_from(region.offset).ok(),
+            usize::try_from(region.end()).ok(),
+        ) else {
+            continue;
+        };
+        if let Some(slice) = data.get(start..end) {
+            regions.push(slice);
+        }
+    }
+    regions
 }
 
 /// Entropy of one section's file bytes.
@@ -85,6 +148,15 @@ pub struct SectionEntropy {
     /// The measurement is then taken over fewer bytes than declared, so a rule
     /// must report the truncation (`PE-SEC-001`) rather than trust the number.
     pub truncated: bool,
+    /// Number of bytes the section describes in memory: `min(VirtualSize, data.size)`.
+    ///
+    /// The linker pads raw data to `FileAlignment`, and that tail is not
+    /// content. Judging "is this section empty" over the raw range would flag
+    /// every small section.
+    pub content_size: u64,
+    /// Number of zero bytes among the first [`SectionEntropy::content_size`]
+    /// bytes.
+    pub zeros: u64,
 }
 
 impl SectionEntropy {
@@ -108,9 +180,20 @@ fn measure_section(data: &[u8], index: usize, section: &SectionHeader) -> Sectio
         .ok()
         .zip(usize::try_from(available).ok())
         .and_then(|(start, size)| data.get(start..start.saturating_add(size)));
-    let (size, entropy) = match bytes {
-        Some(bytes) => (bytes.len() as u64, shannon_entropy(bytes)),
-        None => (0, 0.0),
+    let (size, content_size, entropy, zeros) = match bytes {
+        Some(bytes) => {
+            // Raw data is padded to `FileAlignment`; only the declared virtual
+            // extent is content, and only it can be "almost all zero".
+            let content = (bytes.len() as u64).min(u64::from(section.virtual_size));
+            let zeros = usize::try_from(content)
+                .ok()
+                .and_then(|len| bytes.get(..len))
+                .map_or(0, |slice| {
+                    slice.iter().filter(|&&byte| byte == 0).count() as u64
+                });
+            (bytes.len() as u64, content, shannon_entropy(bytes), zeros)
+        }
+        None => (0, 0, 0.0, 0),
     };
 
     SectionEntropy {
@@ -118,6 +201,8 @@ fn measure_section(data: &[u8], index: usize, section: &SectionHeader) -> Sectio
         data: DataRegion { offset, size },
         entropy,
         truncated: size < declared,
+        content_size,
+        zeros,
     }
 }
 
@@ -258,7 +343,7 @@ mod tests {
     /// Parses the builder and returns the derived values with the model.
     fn derive(builder: &PeBuilder) -> (PeFile, Derived) {
         let file = PeFile::parse(builder.bytes(), &Limits::default());
-        let derived = Derived::compute(builder.bytes(), &file);
+        let derived = Derived::compute(builder.bytes(), &file, &Limits::default());
         (file, derived)
     }
 
@@ -446,7 +531,7 @@ mod tests {
         let mut bytes = PeBuilder::pe32().into_bytes();
         bytes.resize(bytes.len() + 0x10, 0xCC);
         let file = PeFile::parse(&bytes, &Limits::default());
-        let derived = Derived::compute(&bytes, &file);
+        let derived = Derived::compute(&bytes, &file, &Limits::default());
 
         assert!(derived.overlay.is_present());
         assert_eq!(derived.overlay.total_size(), 0x10);
@@ -495,7 +580,7 @@ mod tests {
         }
 
         let file = PeFile::parse(&bytes, &Limits::default());
-        let derived = Derived::compute(&bytes, &file);
+        let derived = Derived::compute(&bytes, &file, &Limits::default());
         let entry = derived.section(0).expect("one section");
 
         assert_eq!(entry.entropy, 8.0);
