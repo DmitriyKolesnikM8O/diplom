@@ -148,7 +148,7 @@
 |---|---|---|---|---|---|---|---|
 | PE-OVL-001 | Overlay присутствует | данные после последней секции (без certificate table) | Info | Sec | high | high* | P1 |
 | PE-OVL-002 | Высокая энтропия overlay | > 7.0 при размере > 1 КиБ | Medium | Sec | medium | med | P1 |
-| PE-OVL-003 | Исполняемый/архивный заголовок | overlay начинается с `MZ`, `PE`, `ELF`, `PK`, `7z`, `Rar!` | High | Sec | high | low | P1 |
+| PE-OVL-003 | Исполняемый/архивный заголовок | overlay начинается с `MZ`, `PE`, `ELF`, `PK\x03\x04`, `PK\x05\x06`, `PK\x07\x08`, `7z\xBC\xAF\x27\x1C`, `Rar!\x1A\x07` | High | Sec | high | low | P1 |
 | PE-OVL-004 | Конфликт с сертификатом | overlay пересекает certificate table или сертификат вне файла | Medium | S Sec | high | low | P1 |
 | PE-OVL-005 | Огромный overlay | > 50% файла и > 1 МиБ | Medium | Sec | high | med | P1 |
 | PE-OVL-006 | Вложенный PE в overlay | `MZ`/`PE` по ненулевому смещению в первых 1 МиБ overlay | High | Sec | high | low | P2 |
@@ -204,9 +204,13 @@
 |---|---|---|---|---|---|---|---|
 | PE-ENT-001 | Высокая энтропия файла | > 7.2 | Low | Sec | medium | med | P1 |
 | PE-ENT-002 | Высокая энтропия секции | > 7.2 при размере > 4 КиБ | Medium | Sec | medium | med | P1 |
-| PE-ENT-003 | Всплеск в скользящем окне | окно > 7.8 | Medium | Sec | medium | med | P2 |
-| PE-ENT-004 | Упакованный код | высокая энтропия `.text` при низкой `.data`/`.rdata` | Medium | Sec | low | med | P2 |
-| PE-ENT-005 | Аномально низкая энтропия кода | `.text` почти весь нулевой | Info | Sec | medium | med | P2 |
+| PE-ENT-003 | Всплеск в скользящем окне | окно > 7.8 **внутри исполняемой секции**; максимум считается по каждой секции отдельно | Medium | Sec | medium | med | P2 |
+| PE-ENT-004 | Упакованный код | `.text` > 7.2 при размере > 4 КиБ, а `.data`/`.rdata` <= 5.0 при том же размере | Medium | Sec | low | med | P2 |
+| PE-ENT-005 | Аномально низкая энтропия кода | `.text` почти весь нулевой: >= 90 % нулей в `content_size = min(VirtualSize, raw)` при размере > 4 КиБ | Info | Sec | medium | med | P2 |
+
+Пороги 7.2 (файл/секция), 7.8 (окно), 5.0 (плоские данные) и 90 % (пустой код)
+живут в одном месте — `crates/peaudit-core/src/entropy.rs`. Правила их импортируют,
+а не повторяют: иначе флаг `high` в отчёте и порог правила разъедутся.
 
 Порог 7.2 — стартовый; калибруется на Corkami/System32. Для `.rsrc` и известных сжатых
 данных — confidence ниже, не «выключаем правило».
