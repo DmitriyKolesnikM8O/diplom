@@ -85,24 +85,35 @@ impl Derived {
         let regions = overlay_regions(data, &overlay);
         let scanned = data.get(..MAX_WINDOW_SCAN.min(data.len())).unwrap_or(data);
 
+        // Two independent budgets, each one file's worth of bytes. Valid section
+        // raw ranges are disjoint and lie inside the file, so neither pass ever
+        // reaches its budget; a malformed file whose headers all point at the
+        // same megabytes is bounded instead of rescanning them 4096 times.
+        let mut entropy_budget = ScanBudget::new(data.len());
+        let section_entropy = file
+            .sections
+            .iter()
+            .enumerate()
+            .map(|(index, section)| measure_section(data, index, section, &mut entropy_budget))
+            .collect();
+
+        let mut code_budget = ScanBudget::new(data.len());
+        let code_window =
+            measure_code_window(data, file, limits.max_entropy_window, &mut code_budget);
+
         Self {
             headers_size: HeadersSize::compute(file),
             image_size: ImageSize::compute(file),
             overlay,
             checksum: ChecksumInfo::compute(data, file),
-            section_entropy: file
-                .sections
-                .iter()
-                .enumerate()
-                .map(|(index, section)| measure_section(data, index, section))
-                .collect(),
+            section_entropy,
             file_entropy: shannon_entropy(data),
             window_entropy: EntropyProfile::compute(
                 scanned,
                 limits.max_entropy_window,
                 WINDOW_SPIKE_THRESHOLD,
             ),
-            code_window: measure_code_window(data, file, limits.max_entropy_window),
+            code_window,
             overlay_entropy: OverlayEntropy {
                 entropy: shannon_entropy_regions(&regions),
                 size: overlay.total_size(),
@@ -145,20 +156,21 @@ fn overlay_regions<'a>(data: &'a [u8], overlay: &OverlayInfo) -> Vec<&'a [u8]> {
 
 /// Entropy of one section's file bytes.
 ///
-/// Entropy is measured over the bytes that are actually present, not over
-/// `VirtualSize`: zero-filled tails are created by the loader, and a section
-/// whose raw data is cut short would otherwise look far less random than it is.
+/// Entropy is measured over the bytes that are actually present and fit the
+/// per-pass scan budget, not over `VirtualSize`: zero-filled tails are created
+/// by the loader, and a section whose raw data is cut short would otherwise
+/// look far less random than it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SectionEntropy {
     /// Index of the section in the table.
     pub index: usize,
-    /// File range the measurement covers, already clipped to the file.
+    /// File range the measurement covers.
     ///
-    /// `offset` is the declared `PointerToRawData`, `size` is the part that
-    /// exists; for a section fully inside the file this is exactly the raw
-    /// range.
+    /// `offset` is the declared `PointerToRawData`; `size` is the part that
+    /// exists in the file and fits the scan budget. For a section fully inside
+    /// the file next to disjoint sections this is exactly the raw range.
     pub data: DataRegion,
-    /// Shannon entropy of [`SectionEntropy::data`], in bits per byte.
+    /// Shannon entropy of the measured bytes, in bits per byte.
     pub entropy: f64,
     /// `true` when the section declares more raw data than the file holds.
     ///
@@ -185,23 +197,61 @@ impl SectionEntropy {
     }
 }
 
-/// Measures one section, clipping its raw range to the file.
-fn measure_section(data: &[u8], index: usize, section: &SectionHeader) -> SectionEntropy {
+/// Bytes one section-scanning pass may still cover.
+///
+/// A valid image's section raw ranges are disjoint and lie inside the file, so
+/// a pass over all of them never reads more than the file size. A malformed
+/// image can point thousands of section headers at the same bytes: uncapped,
+/// the entropy passes would read the same 512 MiB up to 4096 times each. The
+/// budget keeps every pass linear in the input; sections after exhaustion are
+/// measured over zero bytes, and rules that require a minimum size skip them.
+struct ScanBudget {
+    remaining: usize,
+}
+
+impl ScanBudget {
+    fn new(limit: usize) -> Self {
+        Self { remaining: limit }
+    }
+
+    /// Charges `len` bytes and returns how many of them may be read.
+    fn take(&mut self, len: usize) -> usize {
+        let granted = len.min(self.remaining);
+        self.remaining -= granted;
+        granted
+    }
+}
+
+/// Measures one section, clipping its raw range to the file and the scan budget.
+fn measure_section(
+    data: &[u8],
+    index: usize,
+    section: &SectionHeader,
+    budget: &mut ScanBudget,
+) -> SectionEntropy {
     let offset = u64::from(section.pointer_to_raw_data);
     let declared = u64::from(section.size_of_raw_data);
     let bytes = section_bytes(data, section);
+    let present = bytes.map_or(0, |bytes| bytes.len() as u64);
     let (size, content_size, entropy, zeros) = match bytes {
         Some(bytes) => {
+            let measured = budget.take(bytes.len());
+            let scanned = bytes.get(..measured).unwrap_or_default();
             // Raw data is padded to `FileAlignment`; only the declared virtual
             // extent is content, and only it can be "almost all zero".
-            let content = (bytes.len() as u64).min(u64::from(section.virtual_size));
+            let content = (scanned.len() as u64).min(u64::from(section.virtual_size));
             let zeros = usize::try_from(content)
                 .ok()
-                .and_then(|len| bytes.get(..len))
+                .and_then(|len| scanned.get(..len))
                 .map_or(0, |slice| {
                     slice.iter().filter(|&&byte| byte == 0).count() as u64
                 });
-            (bytes.len() as u64, content, shannon_entropy(bytes), zeros)
+            (
+                scanned.len() as u64,
+                content,
+                shannon_entropy(scanned),
+                zeros,
+            )
         }
         None => (0, 0, 0.0, 0),
     };
@@ -210,7 +260,9 @@ fn measure_section(data: &[u8], index: usize, section: &SectionHeader) -> Sectio
         index,
         data: DataRegion { offset, size },
         entropy,
-        truncated: size < declared,
+        // Truncation is about the file, not the budget: a budget-limited
+        // section still has all of its declared bytes on disk.
+        truncated: present < declared,
         content_size,
         zeros,
     }
@@ -233,8 +285,15 @@ fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> Option<&'a [u8]
 /// Highest-entropy window across the executable sections.
 ///
 /// Sections are measured one by one: concatenating them would invent windows
-/// that span two sections and do not exist in the file.
-fn measure_code_window(data: &[u8], file: &PeFile, window_size: usize) -> Option<CodeWindow> {
+/// that span two sections and do not exist in the file. The pass charges every
+/// section to the shared [`ScanBudget`], so overlapping raw ranges cannot make
+/// it rescan the same bytes once per header.
+fn measure_code_window(
+    data: &[u8],
+    file: &PeFile,
+    window_size: usize,
+    budget: &mut ScanBudget,
+) -> Option<CodeWindow> {
     if window_size == 0 {
         return None;
     }
@@ -247,7 +306,11 @@ fn measure_code_window(data: &[u8], file: &PeFile, window_size: usize) -> Option
         let Some(bytes) = section_bytes(data, section) else {
             continue;
         };
-        let Some(measured) = max_window(bytes, window_size) else {
+        let granted = budget.take(bytes.len());
+        let Some(scanned) = bytes.get(..granted) else {
+            continue;
+        };
+        let Some(measured) = max_window(scanned, window_size) else {
             continue;
         };
 
@@ -699,6 +762,50 @@ mod tests {
 
         assert!(file.sections.is_empty());
         assert!(derived.section_entropy.is_empty());
+    }
+
+    #[test]
+    fn overlapping_section_headers_cannot_rescan_the_same_bytes() {
+        let mut builder = PeBuilder::pe32();
+        let sections = builder.sections_offset();
+        let Some(first) = builder
+            .bytes()
+            .get(sections..sections + section::SECTION_HEADER_SIZE)
+            .map(<[u8]>::to_vec)
+        else {
+            panic!("fixture has a section header");
+        };
+        for index in 1..4 {
+            assert!(builder.patch_bytes(sections + index * section::SECTION_HEADER_SIZE, &first));
+        }
+        assert!(builder.patch_u16(builder.coff_offset() + coff::NUMBER_OF_SECTIONS_OFFSET, 4));
+
+        let bytes = builder.into_bytes();
+        let file = PeFile::parse(&bytes, &Limits::default());
+        assert_eq!(file.sections.len(), 4);
+        let derived = Derived::compute(&bytes, &file, &Limits::default());
+
+        // The file is 0x400 bytes and every header claims the same 0x200-byte
+        // range. Without a budget each pass would read that range four times;
+        // with one file's worth of bytes the first two sections are measured
+        // and the rest over zero bytes.
+        let sizes: Vec<u64> = derived
+            .section_entropy
+            .iter()
+            .map(|entry| entry.data.size)
+            .collect();
+        assert_eq!(sizes, [0x200, 0x200, 0, 0]);
+        assert!(
+            derived
+                .section_entropy
+                .iter()
+                .map(|entry| entry.data.size)
+                .sum::<u64>()
+                <= bytes.len() as u64
+        );
+        // `truncated` reports the file, not the budget: every section is fully
+        // present on disk, it simply was not scanned twice.
+        assert!(derived.section_entropy.iter().all(|entry| !entry.truncated));
     }
 
     #[test]
