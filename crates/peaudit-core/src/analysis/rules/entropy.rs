@@ -14,30 +14,17 @@ use crate::analysis::finding::{Category, Confidence, Severity};
 use crate::analysis::profile::SECURITY_ONLY;
 use crate::analysis::rule::{AnalysisContext, Findings, Rule, RuleMeta, field};
 use crate::derived::SectionEntropy;
-use crate::pe::section;
+use crate::entropy::{
+    EMPTY_CODE_RATIO, HIGH_ENTROPY_THRESHOLD, PLAIN_DATA_THRESHOLD, WINDOW_SPIKE_THRESHOLD,
+};
 
 use super::PE_SPEC;
-
-/// Entropy above which a whole file is considered packed or encrypted.
-const HIGH_FILE_ENTROPY: f64 = 7.2;
-
-/// Entropy above which a section is considered packed or encrypted.
-const HIGH_SECTION_ENTROPY: f64 = 7.2;
-
-/// Entropy at or above which a window is reported as a spike.
-const WINDOW_SPIKE: f64 = 7.8;
-
-/// Entropy below which data is considered plainly structured.
-const LOW_DATA_ENTROPY: f64 = 5.0;
 
 /// Minimum section size for an entropy measurement to be meaningful.
 ///
 /// A 100-byte stub can reach 8.0 bits per byte by chance; below this size the
 /// number says nothing about the content.
 const MIN_MEASURED_SIZE: u64 = 4096;
-
-/// Fraction of zero bytes above which a code section carries no code.
-const EMPTY_TEXT_RATIO: f64 = 0.9;
 
 /// Returns the section name, or a placeholder for a missing or non-UTF-8 name.
 fn name<'a>(ctx: &'a AnalysisContext<'_>, index: usize) -> &'a str {
@@ -87,18 +74,18 @@ impl Rule for FileEntropy {
 
     fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
         let entropy = ctx.derived.file_entropy;
-        if entropy <= HIGH_FILE_ENTROPY {
+        if entropy <= HIGH_ENTROPY_THRESHOLD {
             return;
         }
 
         out.push(
             Self::META
                 .finding(format!(
-                    "Энтропия файла {entropy:.2} бит/байт выше порога {HIGH_FILE_ENTROPY}"
+                    "Энтропия файла {entropy:.2} бит/байт выше порога {HIGH_ENTROPY_THRESHOLD}"
                 ))
                 .with_evidence(
                     field("metrics.entropy.file")
-                        .expected(format!("<= {HIGH_FILE_ENTROPY}"))
+                        .expected(format!("<= {HIGH_ENTROPY_THRESHOLD}"))
                         .actual(format!("{entropy:.4}")),
                 ),
         );
@@ -133,7 +120,7 @@ impl Rule for SectionEntropyRule {
 
     fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
         for entry in &ctx.derived.section_entropy {
-            if entry.data.size < MIN_MEASURED_SIZE || entry.entropy <= HIGH_SECTION_ENTROPY {
+            if entry.data.size < MIN_MEASURED_SIZE || entry.entropy <= HIGH_ENTROPY_THRESHOLD {
                 continue;
             }
 
@@ -146,7 +133,7 @@ impl Rule for SectionEntropyRule {
                 .with_evidence(
                     field("metrics.entropy.sections[].entropy")
                         .at(entry.data.offset)
-                        .expected(format!("<= {HIGH_SECTION_ENTROPY}"))
+                        .expected(format!("<= {HIGH_ENTROPY_THRESHOLD}"))
                         .actual(format!("{:.4}", entry.entropy)),
                 );
             if section == ".rsrc" {
@@ -186,46 +173,32 @@ impl Rule for WindowSpike {
     }
 
     fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
-        let profile = &ctx.derived.window_entropy;
-        if profile.windows == 0 || profile.max_window < WINDOW_SPIKE {
-            return;
-        }
-        let offset = profile.max_window_offset as u64;
-        let Some(index) = executable_section_at(ctx, offset) else {
+        let Some(window) = ctx.derived.code_window else {
             return;
         };
+        if window.entropy < WINDOW_SPIKE_THRESHOLD {
+            return;
+        }
+        let offset = window.offset;
+        let section = name(ctx, window.section);
 
         out.push(
             Self::META
                 .finding(format!(
-                    "Окно {} байт на {offset:#x} в секции #{index} {} имеет энтропию {:.2} бит/байт",
-                    profile.window_size,
-                    name(ctx, index),
-                    profile.max_window
+                    "Окно {} байт на {offset:#x} в секции #{} {section} имеет энтропию {:.2} бит/байт",
+                    ctx.derived.window_entropy.window_size, window.section, window.entropy
                 ))
                 .with_evidence(
-                    field("metrics.entropy.window.max")
+                    field("metrics.entropy.window.code.max")
                         .at(offset)
-                        .expected(format!("< {WINDOW_SPIKE} в исполняемой секции"))
+                        .expected(format!("< {WINDOW_SPIKE_THRESHOLD} в исполняемой секции"))
                         .actual(format!(
-                            "{:.4} в {} окнах, {} выше порога",
-                            profile.max_window, profile.windows, profile.windows_above_threshold
+                            "{:.4} в секции #{}, {} окон по всему файлу",
+                            window.entropy, window.section, ctx.derived.window_entropy.windows
                         )),
                 ),
         );
     }
-}
-
-/// Returns the index of the executable section whose raw range contains `offset`.
-fn executable_section_at(ctx: &AnalysisContext<'_>, offset: u64) -> Option<usize> {
-    ctx.file.sections.iter().position(|section| {
-        if section.characteristics & section::SCN_MEM_EXECUTE == 0 {
-            return false;
-        }
-        let start = u64::from(section.pointer_to_raw_data);
-        let end = start.saturating_add(u64::from(section.size_of_raw_data));
-        offset >= start && offset < end
-    })
 }
 
 /// `PE-ENT-004`: the code section is packed while the data sections are not.
@@ -258,7 +231,7 @@ impl Rule for PackedCode {
         let Some((text_index, text)) = find(ctx, ".text") else {
             return;
         };
-        if text.data.size < MIN_MEASURED_SIZE || text.entropy <= HIGH_SECTION_ENTROPY {
+        if text.data.size < MIN_MEASURED_SIZE || text.entropy <= HIGH_ENTROPY_THRESHOLD {
             return;
         }
 
@@ -266,7 +239,7 @@ impl Rule for PackedCode {
             .into_iter()
             .filter_map(|section| find(ctx, section))
             .find(|(_, entry)| {
-                entry.data.size >= MIN_MEASURED_SIZE && entry.entropy <= LOW_DATA_ENTROPY
+                entry.data.size >= MIN_MEASURED_SIZE && entry.entropy <= PLAIN_DATA_THRESHOLD
             });
         let Some((data_index, data)) = plain else {
             return;
@@ -283,7 +256,9 @@ impl Rule for PackedCode {
                 .with_evidence(
                     field("metrics.entropy.sections[].entropy")
                         .at(text.data.offset)
-                        .expected(format!("код и данные сопоставимы; данные <= {LOW_DATA_ENTROPY}"))
+                        .expected(format!(
+                            "код и данные сопоставимы; данные <= {PLAIN_DATA_THRESHOLD}"
+                        ))
                         .actual(format!(
                             ".text {:.4} против {} {:.4}",
                             text.entropy,
@@ -329,7 +304,7 @@ impl Rule for EmptyCode {
             return;
         }
         let ratio = entry.zeros as f64 / entry.content_size as f64;
-        if ratio < EMPTY_TEXT_RATIO {
+        if ratio < EMPTY_CODE_RATIO {
             return;
         }
 
@@ -343,7 +318,7 @@ impl Rule for EmptyCode {
                 .with_evidence(
                     field("metrics.entropy.sections[].entropy")
                         .at(entry.data.offset)
-                        .expected(format!("нулей меньше {:.0}%", EMPTY_TEXT_RATIO * 100.0))
+                        .expected(format!("нулей меньше {:.0}%", EMPTY_CODE_RATIO * 100.0))
                         .actual(format!(
                             "{:.2} бит/байт, {} из {} байт нулевые",
                             entry.entropy, entry.zeros, entry.content_size
@@ -458,6 +433,46 @@ mod tests {
         assert!(ids.contains(&"PE-ENT-003"), "{ids:?}");
         assert!(!ids.contains(&"PE-ENT-001"), "{ids:?}");
         assert!(!ids.contains(&"PE-ENT-002"), "{ids:?}");
+    }
+
+    #[test]
+    fn a_code_spike_is_not_masked_by_a_denser_data_block() {
+        // The global maximum window lies in `.data`: a uniform block reaches
+        // 8.0, while the spike inside `.text` covers 240 values and stops at
+        // 7.91. A rule that filters the global maximum by offset would see only
+        // the data block and stay silent. Code is measured per section, so the
+        // spike in `.text` is still found.
+        let mut builder = PeBuilder::pe32();
+        assert!(builder.patch_u16(
+            builder.coff_offset() + crate::pe::coff::NUMBER_OF_SECTIONS_OFFSET,
+            2
+        ));
+        let second = builder.sections_offset() + section::SECTION_HEADER_SIZE;
+        assert!(builder.patch_bytes(second, b".data\0\0\0"));
+        assert!(builder.patch_u32(
+            second + 36,
+            section::SCN_CNT_INITIALIZED_DATA | section::SCN_MEM_READ
+        ));
+        set_raw(&mut builder, 0, 0x200, 0x2000);
+        set_raw(&mut builder, 1, 0x2200, 0x2000);
+
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x4200, 0x90);
+        let Some(text) = bytes.get_mut(0x1200..0x2200) else {
+            panic!("fixture has a code section");
+        };
+        for (index, byte) in text.iter_mut().enumerate() {
+            *byte = (index % 240) as u8;
+        }
+        let Some(data) = bytes.get_mut(0x3200..0x4200) else {
+            panic!("fixture has a data section");
+        };
+        for (index, byte) in data.iter_mut().enumerate() {
+            *byte = (index % 256) as u8;
+        }
+
+        let ids = run_all(&bytes);
+        assert!(ids.contains(&"PE-ENT-003"), "{ids:?}");
     }
 
     #[test]

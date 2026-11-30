@@ -23,7 +23,7 @@ use crate::pe::PeFile;
 /// A breaking change bumps the major part; a new optional field bumps the minor
 /// part. The value is part of the JSON document, so a consumer can refuse a
 /// report it does not understand.
-pub const SCHEMA_VERSION: &str = "1.2";
+pub const SCHEMA_VERSION: &str = "1.3";
 
 /// A complete analysis of one file.
 #[derive(Debug, Clone, Serialize)]
@@ -224,6 +224,18 @@ impl Metrics {
                     offset: derived.window_entropy.max_window_offset as u64,
                     high: derived.window_entropy.windows_above_threshold,
                     windows: derived.window_entropy.windows,
+                    code: derived.code_window.map_or(
+                        CodeWindowMetrics {
+                            max: 0.0,
+                            offset: 0,
+                            section: None,
+                        },
+                        |window| CodeWindowMetrics {
+                            max: round4(window.entropy),
+                            offset: window.offset,
+                            section: Some(window.section),
+                        },
+                    ),
                 },
                 overlay: OverlayEntropyMetrics {
                     entropy: round4(derived.overlay_entropy.entropy),
@@ -348,6 +360,22 @@ pub struct WindowMetrics {
     pub high: usize,
     /// Number of windows evaluated.
     pub windows: usize,
+    /// Highest-entropy window inside executable code.
+    pub code: CodeWindowMetrics,
+}
+
+/// Highest-entropy window inside executable code.
+///
+/// `section` is `null` when the image has no executable section or no section
+/// is long enough for one window; `max` and `offset` are then `0`.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct CodeWindowMetrics {
+    /// Highest entropy observed in a window of code.
+    pub max: f64,
+    /// File offset of the first window with [`CodeWindowMetrics::max`].
+    pub offset: u64,
+    /// Index of the section the window belongs to.
+    pub section: Option<usize>,
 }
 
 /// Entropy of the overlay.

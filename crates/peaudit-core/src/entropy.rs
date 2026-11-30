@@ -8,12 +8,30 @@
 //! `Σ c·log₂c` term in constant time, so a full pass over a 10 MiB file costs
 //! one log₂ per byte rather than 256.
 
-/// Entropy value, in bits per byte, above which a region is usually considered
+/// Entropy value, in bits per byte, at or above which a region is considered
 /// packed or encrypted.
 ///
-/// Used as a default threshold for [`EntropyProfile::compute`]; rules may pass
-/// their own.
-pub const HIGH_ENTROPY_THRESHOLD: f64 = 7.0;
+/// One number for the whole analyzer: the per-section `high` flag in the report
+/// and the thresholds of `PE-ENT-001`/`PE-ENT-002` must agree, otherwise a
+/// consumer sees `high: true` and no finding. The overlay threshold is separate
+/// (`PE-OVL-002`): it measures a different region and answers a different
+/// question.
+pub const HIGH_ENTROPY_THRESHOLD: f64 = 7.2;
+
+/// Entropy at or above which a single sliding window is a spike.
+///
+/// Higher than [`HIGH_ENTROPY_THRESHOLD`] on purpose: a 4 KiB window of ordinary
+/// code can reach 7.2 by chance, while 7.8 over four kilobytes means the bytes
+/// are actually uniform.
+pub const WINDOW_SPIKE_THRESHOLD: f64 = 7.8;
+
+/// Entropy at or below which data looks plainly structured.
+///
+/// Used to tell "packed code next to ordinary data" from "everything packed".
+pub const PLAIN_DATA_THRESHOLD: f64 = 5.0;
+
+/// Share of zero bytes above which a code section carries no code.
+pub const EMPTY_CODE_RATIO: f64 = 0.9;
 
 /// Shannon entropy of `data`, in bits per byte.
 ///
@@ -59,6 +77,66 @@ pub fn shannon_entropy_regions(regions: &[&[u8]]) -> f64 {
     }
 
     entropy_from_counts(&counts, len)
+}
+
+/// Highest-entropy window found in a buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WindowMax {
+    /// Entropy of the best window, in bits per byte.
+    pub entropy: f64,
+    /// Offset of the first window with [`WindowMax::entropy`].
+    pub offset: usize,
+    /// Number of windows evaluated.
+    pub windows: usize,
+}
+
+/// Returns the highest-entropy window of `window_size` bytes inside `data`.
+///
+/// [`None`] when windows are disabled or `data` is shorter than one window.
+///
+/// The pass is the same incremental one as [`EntropyProfile::compute`], but only
+/// the maximum is kept. Callers that need an answer for a region — the entropy
+/// of code, for example — pass that region instead of scanning the whole file
+/// and then filtering by offset: a spike outside the region would otherwise mask
+/// the spike inside it.
+#[must_use]
+pub fn max_window(data: &[u8], window_size: usize) -> Option<WindowMax> {
+    if window_size == 0 || data.len() < window_size {
+        return None;
+    }
+
+    let windows = data.len() - window_size + 1;
+    let mut state = WindowState::new(window_size);
+    if let Some(first) = data.get(..window_size) {
+        for &byte in first {
+            state.add(byte);
+        }
+    }
+
+    let mut best = WindowMax {
+        entropy: state.entropy(),
+        offset: 0,
+        windows,
+    };
+
+    for offset in 1..windows {
+        let outgoing = data.get(offset.saturating_sub(1));
+        let incoming = data.get(offset.saturating_add(window_size).saturating_sub(1));
+        let (Some(&outgoing), Some(&incoming)) = (outgoing, incoming) else {
+            continue;
+        };
+
+        state.remove(outgoing);
+        state.add(incoming);
+
+        let entropy = state.entropy();
+        if entropy > best.entropy {
+            best.entropy = entropy;
+            best.offset = offset;
+        }
+    }
+
+    Some(best)
 }
 
 /// Entropy summary of one buffer.

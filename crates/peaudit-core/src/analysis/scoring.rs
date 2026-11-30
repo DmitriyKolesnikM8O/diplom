@@ -227,6 +227,55 @@ mod tests {
     }
 
     #[test]
+    fn a_fully_packed_image_stays_a_notice() {
+        // A file packed end to end trips every entropy rule at once. The
+        // weights add up to 0.75 + 3 + 3 + 2 = 8.75, which rounds to 9: level
+        // `notice`, not `suspicious`. That is deliberate. The analyzer is not a
+        // packer detector, and a legitimate compressed installer must not reach
+        // a verdict that sounds like malware; entropy is a structural hint that
+        // becomes interesting only together with other findings. Changing the
+        // weights or the rounding is expected to break this test.
+        let findings = [
+            finding(
+                "PE-ENT-001",
+                Severity::Low,
+                Confidence::Medium,
+                "entropy-file",
+                SECURITY_ONLY,
+                "whole file is dense",
+            ),
+            finding(
+                "PE-ENT-002",
+                Severity::Medium,
+                Confidence::Medium,
+                "entropy-section",
+                SECURITY_ONLY,
+                "every section is dense",
+            ),
+            finding(
+                "PE-ENT-003",
+                Severity::Medium,
+                Confidence::Medium,
+                "entropy-window",
+                SECURITY_ONLY,
+                "code window is dense",
+            ),
+            finding(
+                "PE-ENT-004",
+                Severity::Medium,
+                Confidence::Low,
+                "entropy-code",
+                SECURITY_ONLY,
+                "code is dense next to plain data",
+            ),
+        ];
+
+        let verdict = Verdicts::compute(&findings).security;
+        assert_eq!(verdict.score, 9);
+        assert_eq!(verdict.level, Level::Notice);
+    }
+
+    #[test]
     fn info_contributes_nothing() {
         let info = finding(
             "PE-SEC-010",

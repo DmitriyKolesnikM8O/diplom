@@ -86,7 +86,7 @@ fn a_clean_file_exits_zero_and_reports_clean_verdicts() {
 
     assert_eq!(output.status.code(), Some(0));
     let report = json_report(&output.stdout);
-    assert_eq!(report["schema_version"], "1.2");
+    assert_eq!(report["schema_version"], "1.3");
     assert_eq!(report["parse"]["status"], "complete");
     assert_eq!(report["verdicts"]["spec"]["score"], 0);
     assert_eq!(report["verdicts"]["loader"]["score"], 0);
@@ -174,7 +174,7 @@ fn stdin_is_read_with_a_dash() {
         .write_stdin(clean_pe())
         .assert()
         .success()
-        .stdout(predicate::str::contains("\"schema_version\":\"1.2\""));
+        .stdout(predicate::str::contains("\"schema_version\":\"1.3\""));
 }
 
 #[test]

@@ -20,13 +20,12 @@
 //! disagree because they scanned different ranges.
 
 use crate::entropy::{
-    EntropyProfile, HIGH_ENTROPY_THRESHOLD, shannon_entropy, shannon_entropy_regions,
+    EntropyProfile, HIGH_ENTROPY_THRESHOLD, WINDOW_SPIKE_THRESHOLD, max_window, shannon_entropy,
+    shannon_entropy_regions,
 };
 use crate::limits::Limits;
+use crate::pe::section;
 use crate::pe::{ChecksumInfo, DataRegion, OverlayInfo, PeFile, SectionHeader};
-
-/// Entropy at or above which a sliding window is reported as a spike.
-pub const WINDOW_ENTROPY_THRESHOLD: f64 = 7.8;
 
 /// Largest prefix of the file scanned for entropy spikes, in bytes.
 ///
@@ -54,8 +53,25 @@ pub struct Derived {
     pub file_entropy: f64,
     /// Sliding-window entropy profile of the file prefix.
     pub window_entropy: EntropyProfile,
+    /// Highest-entropy window inside executable code, if any.
+    ///
+    /// Measured per executable section, not by filtering the global profile:
+    /// with a global maximum, a denser block in `.rsrc` would hide a spike in
+    /// `.text` and the rule would depend on which region happened to be noisier.
+    pub code_window: Option<CodeWindow>,
     /// Entropy of the overlay regions taken together.
     pub overlay_entropy: OverlayEntropy,
+}
+
+/// Highest-entropy window inside executable code.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CodeWindow {
+    /// Index of the section the window belongs to.
+    pub section: usize,
+    /// File offset of the first window with [`CodeWindow::entropy`].
+    pub offset: u64,
+    /// Entropy of the best window, in bits per byte.
+    pub entropy: f64,
 }
 
 impl Derived {
@@ -84,8 +100,9 @@ impl Derived {
             window_entropy: EntropyProfile::compute(
                 scanned,
                 limits.max_entropy_window,
-                WINDOW_ENTROPY_THRESHOLD,
+                WINDOW_SPIKE_THRESHOLD,
             ),
+            code_window: measure_code_window(data, file, limits.max_entropy_window),
             overlay_entropy: OverlayEntropy {
                 entropy: shannon_entropy_regions(&regions),
                 size: overlay.total_size(),
@@ -172,14 +189,7 @@ impl SectionEntropy {
 fn measure_section(data: &[u8], index: usize, section: &SectionHeader) -> SectionEntropy {
     let offset = u64::from(section.pointer_to_raw_data);
     let declared = u64::from(section.size_of_raw_data);
-    let available = (data.len() as u64).saturating_sub(offset).min(declared);
-
-    // `usize::try_from` keeps a 32-bit target honest: a range that cannot even
-    // be addressed is treated as absent rather than wrapped.
-    let bytes = usize::try_from(offset)
-        .ok()
-        .zip(usize::try_from(available).ok())
-        .and_then(|(start, size)| data.get(start..start.saturating_add(size)));
+    let bytes = section_bytes(data, section);
     let (size, content_size, entropy, zeros) = match bytes {
         Some(bytes) => {
             // Raw data is padded to `FileAlignment`; only the declared virtual
@@ -204,6 +214,55 @@ fn measure_section(data: &[u8], index: usize, section: &SectionHeader) -> Sectio
         content_size,
         zeros,
     }
+}
+
+/// Raw bytes of `section` that are actually present in `data`.
+fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> Option<&'a [u8]> {
+    let offset = u64::from(section.pointer_to_raw_data);
+    let declared = u64::from(section.size_of_raw_data);
+    let available = (data.len() as u64).saturating_sub(offset).min(declared);
+
+    // `usize::try_from` keeps a 32-bit target honest: a range that cannot even
+    // be addressed is treated as absent rather than wrapped.
+    usize::try_from(offset)
+        .ok()
+        .zip(usize::try_from(available).ok())
+        .and_then(|(start, size)| data.get(start..start.saturating_add(size)))
+}
+
+/// Highest-entropy window across the executable sections.
+///
+/// Sections are measured one by one: concatenating them would invent windows
+/// that span two sections and do not exist in the file.
+fn measure_code_window(data: &[u8], file: &PeFile, window_size: usize) -> Option<CodeWindow> {
+    if window_size == 0 {
+        return None;
+    }
+
+    let mut best: Option<CodeWindow> = None;
+    for (index, section) in file.sections.iter().enumerate() {
+        if section.characteristics & section::SCN_MEM_EXECUTE == 0 {
+            continue;
+        }
+        let Some(bytes) = section_bytes(data, section) else {
+            continue;
+        };
+        let Some(measured) = max_window(bytes, window_size) else {
+            continue;
+        };
+
+        let offset = u64::from(section.pointer_to_raw_data).saturating_add(measured.offset as u64);
+        let candidate = CodeWindow {
+            section: index,
+            offset,
+            entropy: measured.entropy,
+        };
+        if best.is_none_or(|current| candidate.entropy > current.entropy) {
+            best = Some(candidate);
+        }
+    }
+
+    best
 }
 
 /// Layout of the header region: what the file declares and what it requires.
@@ -640,5 +699,45 @@ mod tests {
 
         assert!(file.sections.is_empty());
         assert!(derived.section_entropy.is_empty());
+    }
+
+    #[test]
+    fn the_code_window_is_measured_inside_executable_sections() {
+        let mut builder = PeBuilder::pe32();
+        write_raw(&mut builder, 0, 0x200, 0x2000);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x2200, 0);
+        let Some(raw) = bytes.get_mut(0x200..0x2200) else {
+            panic!("fixture has a raw section");
+        };
+        for (index, byte) in raw.iter_mut().enumerate() {
+            *byte = (index % 256) as u8;
+        }
+
+        let file = PeFile::parse(&bytes, &Limits::default());
+        let derived = Derived::compute(&bytes, &file, &Limits::default());
+        let window = derived
+            .code_window
+            .expect("the fixture section is executable");
+
+        assert_eq!(window.section, 0);
+        // The first window is a full 0..=255 cycle, so it is already the best.
+        assert_eq!(window.offset, 0x200);
+        assert!((window.entropy - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_non_executable_section_has_no_code_window() {
+        let mut builder = PeBuilder::pe32();
+        let entry = builder.sections_offset();
+        assert!(builder.patch_u32(
+            entry + section::CHARACTERISTICS_OFFSET,
+            section::SCN_MEM_READ
+        ));
+        let (_, derived) = derive(&builder);
+
+        assert!(derived.code_window.is_none());
+        // The global profile still covers the whole file.
+        assert_eq!(derived.window_entropy.window_size, 4096);
     }
 }

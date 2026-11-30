@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/DmitriyKolesnikM8O/diplom/docs/report.schema.json",
   "title": "peaudit report",
-  "description": "Machine-readable analysis report, schema version 1.2. The same input bytes and options produce a byte-identical document: there are no timestamps and no unordered collections.",
+  "description": "Machine-readable analysis report, schema version 1.3. The same input bytes and options produce a byte-identical document: there are no timestamps and no unordered collections.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,7 +18,7 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "enum": ["1.2"]
+      "enum": ["1.3"]
     },
     "tool": { "$ref": "#/definitions/tool" },
     "file": { "$ref": "#/definitions/file" },
@@ -249,13 +249,24 @@
     "window_entropy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["size", "max", "offset", "high", "windows"],
+      "required": ["size", "max", "offset", "high", "windows", "code"],
       "properties": {
         "size": { "type": "integer", "minimum": 0 },
         "max": { "type": "number", "minimum": 0, "maximum": 8 },
         "offset": { "type": "integer", "minimum": 0 },
         "high": { "type": "integer", "minimum": 0 },
-        "windows": { "type": "integer", "minimum": 0 }
+        "windows": { "type": "integer", "minimum": 0 },
+        "code": { "$ref": "#/definitions/code_window" }
+      }
+    },
+    "code_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max", "offset", "section"],
+      "properties": {
+        "max": { "type": "number", "minimum": 0, "maximum": 8 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "section": { "type": ["integer", "null"], "minimum": 0 }
       }
     },
     "overlay_entropy": {
