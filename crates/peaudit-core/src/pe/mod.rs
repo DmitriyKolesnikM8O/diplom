@@ -25,6 +25,7 @@
 pub mod checksum;
 pub mod coff;
 pub mod dos;
+pub mod imports;
 pub mod optional;
 pub mod overlay;
 pub mod rich;
@@ -40,6 +41,9 @@ use crate::spec;
 pub use checksum::{ChecksumInfo, compute_checksum};
 pub use coff::CoffHeader;
 pub use dos::DosHeader;
+pub use imports::{
+    ImportDescriptor, ImportTable, ImportThunk, ImportThunkKind, NameRef, ThunkTable,
+};
 pub use optional::{DataDirectory, OptionalHeader};
 pub use overlay::{DataRegion, OverlayInfo};
 pub use rich::{RichEntry, RichHeader};
@@ -118,6 +122,11 @@ pub struct PeFile {
     pub directories: Vec<DataDirectory>,
     /// Section table entries that were read.
     pub sections: Vec<SectionHeader>,
+    /// The import directory, as far as it could be read.
+    ///
+    /// A missing or unreadable table is represented, not omitted: rules need
+    /// the declared RVA and the flags to describe what went wrong.
+    pub imports: ImportTable,
     /// The Rich header, present when the file carries a genuine one.
     ///
     /// The block is not part of the loader's model: Windows ignores it, so a
@@ -270,6 +279,17 @@ impl Parser<'_> {
             optional_offset.saturating_add(usize::from(coff.size_of_optional_header))
         };
         self.parse_sections(section_offset, coff);
+        self.parse_imports();
+    }
+
+    /// Parses the import directory after the headers and sections are known.
+    ///
+    /// The directory is nested: RVAs point into section raw data, so it cannot
+    /// be read while the section table is still being assembled.
+    fn parse_imports(&mut self) {
+        let (table, diagnostics) = imports::parse(self.data, &self.file, self.limits);
+        self.file.imports = table;
+        self.file.diagnostics.extend(diagnostics);
     }
 
     fn parse_dos(&mut self) -> Option<DosHeader> {

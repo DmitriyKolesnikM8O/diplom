@@ -159,6 +159,14 @@ fn system_corpus_parses_without_errors() {
     let mut high_entropy_sections = 0usize;
     let mut total_sections = 0usize;
     let mut total_directories = 0usize;
+    let mut files_with_imports = 0usize;
+    let mut import_descriptors = 0usize;
+    let mut import_thunks = 0usize;
+    let mut ordinal_thunks = 0usize;
+    let mut import_tables_unmapped = 0usize;
+    let mut import_tables_truncated = 0usize;
+    let mut thunk_tables_truncated = 0usize;
+    let mut import_names_unreadable = 0usize;
     let mut rich_headers = 0usize;
     let mut rich_mismatches = 0usize;
     let mut rich_zeroed = 0usize;
@@ -232,6 +240,27 @@ fn system_corpus_parses_without_errors() {
                 rich_mismatches += 1;
                 rich_failures.push(name.clone());
             }
+        }
+
+        let imports = &file.imports;
+        files_with_imports += usize::from(!imports.descriptors.is_empty());
+        import_descriptors += imports.descriptors.len();
+        import_tables_truncated += usize::from(imports.truncated);
+        if imports.directory_rva != 0 && imports.directory_offset.is_none() {
+            import_tables_unmapped += 1;
+        }
+        for descriptor in &imports.descriptors {
+            if descriptor.name_rva != 0 && descriptor.name.is_none() {
+                import_names_unreadable += 1;
+            }
+            thunk_tables_truncated += usize::from(descriptor.thunks.truncated);
+            import_thunks += descriptor.thunks.thunks.len();
+            ordinal_thunks += descriptor
+                .thunks
+                .thunks
+                .iter()
+                .filter(|thunk| thunk.is_ordinal())
+                .count();
         }
 
         let context = AnalysisContext {
@@ -323,6 +352,15 @@ fn system_corpus_parses_without_errors() {
     for name in &rich_failures {
         println!("    rich mismatch: {name}");
     }
+    println!(
+        "  imports: {files_with_imports} files, {import_descriptors} descriptors, \
+         {import_thunks} thunks ({ordinal_thunks} by ordinal)"
+    );
+    println!(
+        "  import problems: unmapped tables {import_tables_unmapped}, truncated tables \
+         {import_tables_truncated}, truncated thunk arrays {thunk_tables_truncated}, \
+         unreadable names {import_names_unreadable}"
+    );
     println!("  findings: {findings_total}");
     println!(
         "  structural: {structural_findings} on {files_with_structural} files, \
@@ -385,6 +423,31 @@ fn system_corpus_parses_without_errors() {
     assert_eq!(
         truncated_sections, 0,
         "a section declares more raw data than the file holds on real binaries"
+    );
+    // The import parser is descriptive: a table that does not map, a thunk array
+    // that runs off the file, or a name that cannot be read is recorded as a
+    // flag instead of a diagnostic, so the corpus is the only place these
+    // regressions show up. On shipped images none of them occurs.
+    assert_eq!(
+        import_tables_unmapped, 0,
+        "import directory does not map on real binaries"
+    );
+    assert_eq!(
+        import_tables_truncated, 0,
+        "import descriptors do not terminate within the file on real binaries"
+    );
+    assert_eq!(
+        thunk_tables_truncated, 0,
+        "import thunk arrays do not terminate within the file on real binaries"
+    );
+    assert_eq!(
+        import_names_unreadable, 0,
+        "module names are not readable on real binaries"
+    );
+    assert!(
+        files_with_imports * 2 >= files.len(),
+        "only {files_with_imports} of {} files declare imports; the parser may be skipping them",
+        files.len()
     );
     assert!(
         unexpected_structural.is_empty(),
