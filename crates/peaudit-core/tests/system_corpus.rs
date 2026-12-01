@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 
 use peaudit_core::analysis::registry;
 use peaudit_core::analysis::rule::{AnalysisContext, Findings};
+use peaudit_core::pe::ResourceTarget;
 use peaudit_core::{Derived, DiagSeverity, Limits, ParseState, PeFile, RvaMapping, RvaStrategy};
 
 /// Default corpus directory used when the environment variable is absent.
@@ -177,6 +178,16 @@ fn system_corpus_parses_without_errors() {
     let mut export_arrays_truncated = 0usize;
     let mut export_names_out_of_range = 0usize;
     let mut export_dll_names_unreadable = 0usize;
+    let mut files_with_resources = 0usize;
+    let mut resource_nodes = 0usize;
+    let mut resource_payloads = 0usize;
+    let mut resource_cycles = 0usize;
+    let mut resource_depth_exceeded = 0usize;
+    let mut resource_unreadable = 0usize;
+    let mut resource_truncated = 0usize;
+    let mut resource_limit = 0usize;
+    let mut resource_payloads_outside = 0usize;
+    let mut resource_directories_unmapped = 0usize;
     let mut rich_headers = 0usize;
     let mut rich_mismatches = 0usize;
     let mut rich_zeroed = 0usize;
@@ -305,6 +316,24 @@ fn system_corpus_parses_without_errors() {
             forwarded_exports += usize::from(function.forwarded);
         }
 
+        let resources = &file.resources;
+        files_with_resources += usize::from(resources.root().is_some());
+        resource_nodes += resources.nodes.len();
+        resource_payloads += resources.data_count();
+        resource_cycles += resources.cycles;
+        resource_depth_exceeded += resources.depth_exceeded;
+        resource_unreadable += resources.unreadable_nodes;
+        resource_limit += usize::from(resources.limit_exceeded);
+        resource_directories_unmapped += usize::from(resources.is_unmapped());
+        for node in &resources.nodes {
+            resource_truncated += usize::from(node.truncated);
+            for entry in node.leaves() {
+                if let ResourceTarget::Data(data) = entry.target {
+                    resource_payloads_outside += usize::from(data.outside_file);
+                }
+            }
+        }
+
         let context = AnalysisContext {
             data: &bytes,
             file: &file,
@@ -412,6 +441,16 @@ fn system_corpus_parses_without_errors() {
          {export_arrays_unmapped}, truncated arrays {export_arrays_truncated}, \
          out-of-range names {export_names_out_of_range}, unreadable dll names \
          {export_dll_names_unreadable}, unreadable forwarders {unreadable_forwarders}"
+    );
+    println!(
+        "  resources: {files_with_resources} files, {resource_nodes} directories, \
+         {resource_payloads} payloads"
+    );
+    println!(
+        "  resource problems: unmapped directories {resource_directories_unmapped}, cycles \
+         {resource_cycles}, depth exceeded {resource_depth_exceeded}, unreadable directories \
+         {resource_unreadable}, truncated directories {resource_truncated}, payloads outside the \
+         file {resource_payloads_outside}, record limit {resource_limit}"
     );
     println!("  findings: {findings_total}");
     println!(
@@ -539,6 +578,42 @@ fn system_corpus_parses_without_errors() {
     assert!(
         files_with_exports * 4 >= files.len(),
         "only {files_with_exports} of {} files declare exports; the parser may be skipping them",
+        files.len()
+    );
+    // The resource tree is the only recursive structure in the model. Every
+    // counter below is a way a hostile file can make a recursive walk loop,
+    // overflow or run off the file; none of them may fire on shipped images.
+    assert_eq!(
+        resource_directories_unmapped, 0,
+        "the resource directory does not map on real binaries"
+    );
+    assert_eq!(
+        resource_cycles, 0,
+        "a resource directory repeats on its own path on real binaries"
+    );
+    assert_eq!(
+        resource_depth_exceeded, 0,
+        "a resource tree is deeper than the safety cap on real binaries"
+    );
+    assert_eq!(
+        resource_unreadable, 0,
+        "a resource directory header is not in the file on real binaries"
+    );
+    assert_eq!(
+        resource_truncated, 0,
+        "a resource directory declares more entries than the file holds on real binaries"
+    );
+    assert_eq!(
+        resource_payloads_outside, 0,
+        "a resource payload does not fit in the file on real binaries"
+    );
+    assert_eq!(
+        resource_limit, 0,
+        "the resource record budget fired on real binaries"
+    );
+    assert!(
+        files_with_resources * 4 >= files.len(),
+        "only {files_with_resources} of {} files carry resources; the parser may be skipping them",
         files.len()
     );
     assert!(

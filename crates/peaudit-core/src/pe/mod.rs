@@ -29,6 +29,7 @@ pub mod exports;
 pub mod imports;
 pub mod optional;
 pub mod overlay;
+pub mod resources;
 pub mod rich;
 pub mod rva;
 pub mod section;
@@ -46,6 +47,10 @@ pub use exports::{ExportArray, ExportFunction, ExportName, ExportTable};
 pub use imports::{ImportDescriptor, ImportTable, ImportThunk, ImportThunkKind, ThunkTable};
 pub use optional::{DataDirectory, OptionalHeader};
 pub use overlay::{DataRegion, OverlayInfo};
+pub use resources::{
+    ResourceData, ResourceEntry, ResourceName, ResourceNameRef, ResourceNode, ResourceTarget,
+    ResourceTree,
+};
 pub use rich::{RichEntry, RichHeader};
 pub use rva::{RvaMapping, RvaResolution, RvaStrategy};
 pub use section::SectionHeader;
@@ -202,6 +207,8 @@ pub struct PeFile {
     /// Same rule as [`PeFile::imports`]: the declared counts and array flags
     /// survive even when a substructure cannot be resolved.
     pub exports: ExportTable,
+    /// The resource tree, as far as it could be walked.
+    pub resources: ResourceTree,
     /// The Rich header, present when the file carries a genuine one.
     ///
     /// The block is not part of the loader's model: Windows ignores it, so a
@@ -356,6 +363,7 @@ impl Parser<'_> {
         self.parse_sections(section_offset, coff);
         self.parse_imports();
         self.parse_exports();
+        self.parse_resources();
     }
 
     /// Parses the import directory after the headers and sections are known.
@@ -372,6 +380,13 @@ impl Parser<'_> {
     fn parse_exports(&mut self) {
         let (table, diagnostics) = exports::parse(self.data, &self.file, self.limits);
         self.file.exports = table;
+        self.file.diagnostics.extend(diagnostics);
+    }
+
+    /// Parses the resource tree with the same constraints as imports.
+    fn parse_resources(&mut self) {
+        let (tree, diagnostics) = resources::parse(self.data, &self.file, self.limits);
+        self.file.resources = tree;
         self.file.diagnostics.extend(diagnostics);
     }
 
