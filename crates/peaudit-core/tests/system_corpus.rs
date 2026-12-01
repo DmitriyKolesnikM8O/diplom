@@ -167,6 +167,16 @@ fn system_corpus_parses_without_errors() {
     let mut import_tables_truncated = 0usize;
     let mut thunk_tables_truncated = 0usize;
     let mut import_names_unreadable = 0usize;
+    let mut files_with_exports = 0usize;
+    let mut export_functions = 0usize;
+    let mut export_names = 0usize;
+    let mut forwarded_exports = 0usize;
+    let mut unreadable_forwarders = 0usize;
+    let mut export_directories_unmapped = 0usize;
+    let mut export_arrays_unmapped = 0usize;
+    let mut export_arrays_truncated = 0usize;
+    let mut export_names_out_of_range = 0usize;
+    let mut export_dll_names_unreadable = 0usize;
     let mut rich_headers = 0usize;
     let mut rich_mismatches = 0usize;
     let mut rich_zeroed = 0usize;
@@ -261,6 +271,38 @@ fn system_corpus_parses_without_errors() {
                 .iter()
                 .filter(|thunk| thunk.is_ordinal())
                 .count();
+        }
+
+        let exports = &file.exports;
+        files_with_exports += usize::from(!exports.functions.is_empty());
+        export_functions += exports.functions.len();
+        export_names += exports.names.len();
+        export_directories_unmapped += usize::from(exports.is_unmapped());
+        if exports.directory_rva != 0 && exports.dll_name.is_none() {
+            export_dll_names_unreadable += 1;
+        }
+        export_arrays_unmapped += [
+            exports.address_table,
+            exports.name_table,
+            exports.ordinal_table,
+        ]
+        .iter()
+        .filter(|array| array.is_unmapped())
+        .count();
+        export_arrays_truncated += [
+            exports.address_table,
+            exports.name_table,
+            exports.ordinal_table,
+        ]
+        .iter()
+        .filter(|array| array.truncated)
+        .count();
+        export_names_out_of_range += exports.names_out_of_range;
+        for function in &exports.functions {
+            if function.forwarded && function.forwarder.is_none() {
+                unreadable_forwarders += 1;
+            }
+            forwarded_exports += usize::from(function.forwarded);
         }
 
         let context = AnalysisContext {
@@ -361,6 +403,16 @@ fn system_corpus_parses_without_errors() {
          {import_tables_truncated}, truncated thunk arrays {thunk_tables_truncated}, \
          unreadable names {import_names_unreadable}"
     );
+    println!(
+        "  exports: {files_with_exports} files, {export_functions} functions, \
+         {export_names} names, {forwarded_exports} forwarded"
+    );
+    println!(
+        "  export problems: unmapped directories {export_directories_unmapped}, unmapped arrays \
+         {export_arrays_unmapped}, truncated arrays {export_arrays_truncated}, \
+         out-of-range names {export_names_out_of_range}, unreadable dll names \
+         {export_dll_names_unreadable}, unreadable forwarders {unreadable_forwarders}"
+    );
     println!("  findings: {findings_total}");
     println!(
         "  structural: {structural_findings} on {files_with_structural} files, \
@@ -447,6 +499,46 @@ fn system_corpus_parses_without_errors() {
     assert!(
         files_with_imports * 2 >= files.len(),
         "only {files_with_imports} of {} files declare imports; the parser may be skipping them",
+        files.len()
+    );
+    // Export arrays are the same kind of evidence: read from nested RVAs, kept
+    // as flags when they cannot be resolved. A real image whose directory or
+    // array does not map would mean the parser mis-resolved an RVA, because
+    // the loader itself must resolve them to use the DLL.
+    assert_eq!(
+        export_directories_unmapped, 0,
+        "export directory does not map on real binaries"
+    );
+    assert_eq!(
+        export_arrays_unmapped, 0,
+        "an export array is declared but does not map on real binaries"
+    );
+    assert_eq!(
+        export_arrays_truncated, 0,
+        "an export array runs past the end of the file on real binaries"
+    );
+    assert_eq!(
+        export_names_out_of_range, 0,
+        "a name points past the export address table on real binaries"
+    );
+    assert_eq!(
+        export_dll_names_unreadable, 0,
+        "an export directory has an unreadable DLL name on real binaries"
+    );
+    assert_eq!(
+        unreadable_forwarders, 0,
+        "a forwarded export has an unreadable target on real binaries"
+    );
+    // Forwarders are detected by an RVA inside the export directory range.
+    // System DLLs forward heavily (kernel32 to kernelbase), so zero means the
+    // range is wrong rather than that the sample is unusual.
+    assert!(
+        forwarded_exports > 0,
+        "no forwarded export was found; the directory range is probably wrong"
+    );
+    assert!(
+        files_with_exports * 4 >= files.len(),
+        "only {files_with_exports} of {} files declare exports; the parser may be skipping them",
         files.len()
     );
     assert!(

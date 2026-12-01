@@ -25,6 +25,7 @@
 pub mod checksum;
 pub mod coff;
 pub mod dos;
+pub mod exports;
 pub mod imports;
 pub mod optional;
 pub mod overlay;
@@ -41,14 +42,83 @@ use crate::spec;
 pub use checksum::{ChecksumInfo, compute_checksum};
 pub use coff::CoffHeader;
 pub use dos::DosHeader;
-pub use imports::{
-    ImportDescriptor, ImportTable, ImportThunk, ImportThunkKind, NameRef, ThunkTable,
-};
+pub use exports::{ExportArray, ExportFunction, ExportName, ExportTable};
+pub use imports::{ImportDescriptor, ImportTable, ImportThunk, ImportThunkKind, ThunkTable};
 pub use optional::{DataDirectory, OptionalHeader};
 pub use overlay::{DataRegion, OverlayInfo};
 pub use rich::{RichEntry, RichHeader};
 pub use rva::{RvaMapping, RvaResolution, RvaStrategy};
 pub use section::SectionHeader;
+
+/// A NUL-terminated string that was located in the file.
+///
+/// The bytes are not copied: the offset and length are enough to borrow them
+/// from the original buffer when a rule or a test needs the text. Nested
+/// structures (imports, exports, resources, debug records) all point at
+/// strings this way, so the model holds no file bytes of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NameRef {
+    /// File offset of the first byte.
+    pub offset: u64,
+    /// Number of bytes before the terminator.
+    pub len: usize,
+}
+
+impl NameRef {
+    /// Returns the string bytes, or [`None`] if the range no longer fits.
+    #[must_use]
+    pub fn bytes<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
+        let start = usize::try_from(self.offset).ok()?;
+        let end = start.checked_add(self.len)?;
+        data.get(start..end)
+    }
+}
+
+/// Returns `len` bytes at a file offset.
+///
+/// The one bounds-checked slice helper the nested parsers share; `None` stands
+/// for "the file ends before the structure does" and is recorded as a model
+/// flag, not a diagnostic.
+pub(crate) fn slice_at(data: &[u8], offset: u64, len: usize) -> Option<&[u8]> {
+    let start = usize::try_from(offset).ok()?;
+    let end = start.checked_add(len)?;
+    data.get(start..end)
+}
+
+/// Locates a NUL-terminated string and returns its file range.
+pub(crate) fn cstr_ref(data: &[u8], offset: u64, max_len: usize) -> Option<NameRef> {
+    let start = usize::try_from(offset).ok()?;
+    let mut reader = Reader::new(data);
+    reader.seek(start).ok()?;
+    let bytes = reader.read_cstr(max_len).ok()?;
+    Some(NameRef {
+        offset,
+        len: bytes.len(),
+    })
+}
+
+/// Turns an RVA into a file offset using the documented layout.
+///
+/// Nested directories are read under [`RvaStrategy::Spec`]: it is the only
+/// documented mapping, and a disagreement with the loader is a finding for a
+/// rule (`PE-SEC-*`), not something to hide inside the parser.
+pub(crate) fn map_file_offset(file: &PeFile, rva: u32) -> Option<u64> {
+    file.map_rva(rva, RvaStrategy::Spec).file_offset()
+}
+
+/// Builds the `limit.exceeded` diagnostic for an array capped by a safety limit.
+///
+/// Shared by the nested-directory parsers: each of them reads a declared count
+/// and stops at a [`Limits`] cap, which is the one case where the model really
+/// contains less than the file declares (ADR-0005).
+pub(crate) fn limit_diagnostic(offset: u64, context: &'static str, limit: usize) -> Diagnostic {
+    let offset = usize::try_from(offset).unwrap_or_default();
+    let error = ParseError::limit_exceeded(offset, context)
+        .with_values(limit as u64, (limit as u64).saturating_add(1));
+    Diagnostic::error(codes::LIMIT_EXCEEDED)
+        .at(offset)
+        .caused_by(error)
+}
 
 /// The four-byte PE signature that follows the DOS header.
 pub const PE_SIGNATURE: [u8; 4] = *b"PE\0\0";
@@ -127,6 +197,11 @@ pub struct PeFile {
     /// A missing or unreadable table is represented, not omitted: rules need
     /// the declared RVA and the flags to describe what went wrong.
     pub imports: ImportTable,
+    /// The export directory, as far as it could be read.
+    ///
+    /// Same rule as [`PeFile::imports`]: the declared counts and array flags
+    /// survive even when a substructure cannot be resolved.
+    pub exports: ExportTable,
     /// The Rich header, present when the file carries a genuine one.
     ///
     /// The block is not part of the loader's model: Windows ignores it, so a
@@ -280,6 +355,7 @@ impl Parser<'_> {
         };
         self.parse_sections(section_offset, coff);
         self.parse_imports();
+        self.parse_exports();
     }
 
     /// Parses the import directory after the headers and sections are known.
@@ -289,6 +365,13 @@ impl Parser<'_> {
     fn parse_imports(&mut self) {
         let (table, diagnostics) = imports::parse(self.data, &self.file, self.limits);
         self.file.imports = table;
+        self.file.diagnostics.extend(diagnostics);
+    }
+
+    /// Parses the export directory with the same constraints as imports.
+    fn parse_exports(&mut self) {
+        let (table, diagnostics) = exports::parse(self.data, &self.file, self.limits);
+        self.file.exports = table;
         self.file.diagnostics.extend(diagnostics);
     }
 

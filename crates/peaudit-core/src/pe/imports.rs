@@ -16,10 +16,11 @@
 //! [`Limits::max_imports`] stops it.
 
 use crate::bytes::Reader;
-use crate::codes;
-use crate::error::{Diagnostic, ParseError};
+use crate::error::Diagnostic;
 use crate::limits::Limits;
-use crate::pe::{DataDirectory, PeFile, RvaStrategy, optional};
+use crate::pe::{
+    DataDirectory, NameRef, PeFile, cstr_ref, limit_diagnostic, map_file_offset, optional, slice_at,
+};
 
 /// Size of one `IMAGE_IMPORT_DESCRIPTOR`.
 pub const IMPORT_DESCRIPTOR_SIZE: usize = 20;
@@ -31,28 +32,6 @@ pub const THUNK64_SIZE: usize = 8;
 pub const ORDINAL_FLAG32: u32 = 0x8000_0000;
 /// High bit of a 64-bit thunk: the low 16 bits are an ordinal.
 pub const ORDINAL_FLAG64: u64 = 0x8000_0000_0000_0000;
-
-/// A NUL-terminated string that was located in the file.
-///
-/// The bytes are not copied: the offset and length are enough to borrow them
-/// from the original buffer when a rule or a test needs the text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NameRef {
-    /// File offset of the first byte.
-    pub offset: u64,
-    /// Number of bytes before the terminator.
-    pub len: usize,
-}
-
-impl NameRef {
-    /// Returns the string bytes, or [`None`] if the range no longer fits.
-    #[must_use]
-    pub fn bytes<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
-        let start = usize::try_from(self.offset).ok()?;
-        let end = start.checked_add(self.len)?;
-        data.get(start..end)
-    }
-}
 
 /// One `IMAGE_IMPORT_DESCRIPTOR`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,10 +168,13 @@ pub struct ImportTable {
 }
 
 impl ImportTable {
-    /// Returns `true` when the data directory entry is entirely zero.
+    /// Returns `true` when the directory entry declares no table.
+    ///
+    /// A zero RVA means "no import directory" whatever `Size` says, which is
+    /// how the loader reads it.
     #[must_use]
     pub const fn is_absent(&self) -> bool {
-        self.directory_rva == 0 && self.directory_size == 0
+        self.directory_rva == 0
     }
 
     /// Returns the descriptor for `module`, compared byte for byte.
@@ -222,7 +204,7 @@ pub(crate) fn parse(data: &[u8], file: &PeFile, limits: &Limits) -> (ImportTable
         directory_size: directory.size,
         ..ImportTable::default()
     };
-    if directory.is_empty() {
+    if directory.virtual_address == 0 {
         return (table, diagnostics);
     }
     let Some(start) = map_file_offset(file, directory.virtual_address) else {
@@ -369,12 +351,6 @@ fn import_thunk(
     }
 }
 
-/// Uses `Spec` for nested parsing: it is the only documented layout, and a
-/// disagreement with the loader is reported by a rule, not hidden here.
-fn map_file_offset(file: &PeFile, rva: u32) -> Option<u64> {
-    file.map_rva(rva, RvaStrategy::Spec).file_offset()
-}
-
 /// Returns the import directory entry, if the optional header has one.
 fn find_directory(file: &PeFile) -> Option<DataDirectory> {
     file.directories
@@ -400,35 +376,6 @@ fn read_thunk(data: &[u8], offset: u64, width: usize) -> Option<u64> {
     } else {
         reader.read_u32().ok().map(u64::from)
     }
-}
-
-/// Returns `len` bytes at a file offset.
-fn slice_at(data: &[u8], offset: u64, len: usize) -> Option<&[u8]> {
-    let start = usize::try_from(offset).ok()?;
-    let end = start.checked_add(len)?;
-    data.get(start..end)
-}
-
-/// Locates a NUL-terminated string and returns its file range.
-fn cstr_ref(data: &[u8], offset: u64, max_len: usize) -> Option<NameRef> {
-    let start = usize::try_from(offset).ok()?;
-    let mut reader = Reader::new(data);
-    reader.seek(start).ok()?;
-    let bytes = reader.read_cstr(max_len).ok()?;
-    Some(NameRef {
-        offset,
-        len: bytes.len(),
-    })
-}
-
-/// Builds the `limit.exceeded` diagnostic for a capped array.
-fn limit_diagnostic(offset: u64, context: &'static str, limit: usize) -> Diagnostic {
-    let offset = usize::try_from(offset).unwrap_or_default();
-    let error = ParseError::limit_exceeded(offset, context)
-        .with_values(limit as u64, (limit as u64).saturating_add(1));
-    Diagnostic::error(codes::LIMIT_EXCEEDED)
-        .at(offset)
-        .caused_by(error)
 }
 
 /// The five fields of one descriptor, before nested structures are resolved.
@@ -559,7 +506,7 @@ mod tests {
             ImportThunkKind::Name {
                 rva: Some(0x1060),
                 hint: Some(5),
-                name: Some(super::NameRef {
+                name: Some(crate::pe::NameRef {
                     offset: (RAW + 0x62) as u64,
                     len: 11
                 })
@@ -628,7 +575,7 @@ mod tests {
             ImportThunkKind::Name {
                 rva: Some(0x1060),
                 hint: Some(1),
-                name: Some(super::NameRef {
+                name: Some(crate::pe::NameRef {
                     offset: (RAW + 0x62) as u64,
                     len: 11
                 })
@@ -657,6 +604,21 @@ mod tests {
 
         assert!(file.imports.is_absent());
         assert_eq!(file.imports, ImportTable::default());
+    }
+
+    #[test]
+    fn a_zero_rva_is_absent_even_when_a_size_is_declared() {
+        let mut builder = PeBuilder::pe32();
+        set_import_directory(&mut builder, 0, 40);
+        let bytes = builder.into_bytes();
+        let file = parse(&bytes);
+
+        // The loader ignores the size when the RVA is zero; reading the DOS
+        // header as a descriptor would invent imports.
+        assert!(file.imports.is_absent());
+        assert_eq!(file.imports.directory_size, 40);
+        assert!(file.imports.descriptors.is_empty());
+        assert!(file.imports.directory_offset.is_none());
     }
 
     #[test]
@@ -800,11 +762,11 @@ mod tests {
 
     #[test]
     fn name_ref_refuses_a_range_that_no_longer_fits() {
-        let reference = super::NameRef { offset: 2, len: 4 };
+        let reference = crate::pe::NameRef { offset: 2, len: 4 };
         assert_eq!(reference.bytes(b"abcdef"), Some(b"cdef".as_slice()));
         assert_eq!(reference.bytes(b"abc"), None);
         assert_eq!(
-            super::NameRef {
+            crate::pe::NameRef {
                 offset: u64::MAX,
                 len: 1
             }
