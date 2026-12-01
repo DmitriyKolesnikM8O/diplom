@@ -52,6 +52,8 @@ pub struct Limits {
     pub max_string_len: usize,
     /// Maximum number of thunks per import descriptor. Default: 65536.
     pub max_thunks_per_import: usize,
+    /// Maximum number of TLS callbacks per directory. Default: 65536.
+    pub max_tls_callbacks: usize,
     /// Maximum sliding window size used for entropy analysis. Default: 4096.
     pub max_entropy_window: usize,
 }
@@ -67,6 +69,7 @@ impl Default for Limits {
             max_resource_depth: 32,
             max_string_len: 4096,
             max_thunks_per_import: 65536,
+            max_tls_callbacks: 65536,
             max_entropy_window: 4096,
         }
     }
@@ -159,6 +162,15 @@ impl Limits {
         self.check_usize(count, self.max_thunks_per_import, offset, "thunk count")
     }
 
+    /// Checks a TLS callback count against [`Limits::max_tls_callbacks`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `LimitExceeded` if `count` is too large.
+    pub fn check_tls_callbacks(&self, count: usize, offset: usize) -> Result<(), ParseError> {
+        self.check_usize(count, self.max_tls_callbacks, offset, "TLS callback count")
+    }
+
     fn check_usize(
         &self,
         value: usize,
@@ -191,6 +203,7 @@ mod tests {
         assert_eq!(limits.max_resource_depth, 32);
         assert_eq!(limits.max_string_len, 4096);
         assert_eq!(limits.max_thunks_per_import, 65536);
+        assert_eq!(limits.max_tls_callbacks, 65536);
         assert_eq!(limits.max_entropy_window, 4096);
     }
 
@@ -294,6 +307,13 @@ mod tests {
                 .unwrap_err()
                 .context(),
             "thunk count"
+        );
+        assert_eq!(
+            limits
+                .check_tls_callbacks(limits.max_tls_callbacks + 1, 0)
+                .unwrap_err()
+                .context(),
+            "TLS callback count"
         );
     }
 

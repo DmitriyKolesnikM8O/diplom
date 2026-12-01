@@ -188,6 +188,16 @@ fn system_corpus_parses_without_errors() {
     let mut resource_limit = 0usize;
     let mut resource_payloads_outside = 0usize;
     let mut resource_directories_unmapped = 0usize;
+    let mut files_with_tls = 0usize;
+    let mut tls_callbacks = 0usize;
+    let mut tls_callback_arrays = 0usize;
+    let mut tls_directories_unmapped = 0usize;
+    let mut tls_directories_truncated = 0usize;
+    let mut tls_arrays_unmapped = 0usize;
+    let mut tls_arrays_unterminated = 0usize;
+    let mut tls_arrays_truncated = 0usize;
+    let mut tls_unmapped_targets = 0usize;
+    let mut tls_limit = 0usize;
     let mut rich_headers = 0usize;
     let mut rich_mismatches = 0usize;
     let mut rich_zeroed = 0usize;
@@ -334,6 +344,22 @@ fn system_corpus_parses_without_errors() {
             }
         }
 
+        let tls = &file.tls;
+        files_with_tls += usize::from(!tls.is_absent());
+        tls_callbacks += tls.callbacks.len();
+        tls_callback_arrays += usize::from(tls.callbacks_rva.is_some());
+        tls_directories_unmapped += usize::from(tls.is_unmapped());
+        tls_directories_truncated += usize::from(tls.directory_truncated);
+        tls_arrays_unmapped += usize::from(tls.callbacks_array_unmapped);
+        tls_arrays_unterminated += usize::from(tls.callbacks_unterminated());
+        tls_arrays_truncated += usize::from(tls.callbacks_truncated);
+        tls_unmapped_targets += tls
+            .callbacks
+            .iter()
+            .filter(|callback| !callback.is_mapped())
+            .count();
+        tls_limit += usize::from(tls.limit_exceeded);
+
         let context = AnalysisContext {
             data: &bytes,
             file: &file,
@@ -451,6 +477,16 @@ fn system_corpus_parses_without_errors() {
          {resource_cycles}, depth exceeded {resource_depth_exceeded}, unreadable directories \
          {resource_unreadable}, truncated directories {resource_truncated}, payloads outside the \
          file {resource_payloads_outside}, record limit {resource_limit}"
+    );
+    println!(
+        "  tls: {files_with_tls} files, {tls_callback_arrays} callback arrays, {tls_callbacks} \
+         callbacks"
+    );
+    println!(
+        "  tls problems: unmapped directories {tls_directories_unmapped}, truncated directories \
+         {tls_directories_truncated}, unmapped callback arrays {tls_arrays_unmapped}, unterminated \
+         arrays {tls_arrays_unterminated}, truncated arrays {tls_arrays_truncated}, unmapped \
+         targets {tls_unmapped_targets}, limit {tls_limit}"
     );
     println!("  findings: {findings_total}");
     println!(
@@ -616,6 +652,40 @@ fn system_corpus_parses_without_errors() {
         "only {files_with_resources} of {} files carry resources; the parser may be skipping them",
         files.len()
     );
+    // TLS callbacks are virtual addresses, not RVAs: every target needs the
+    // image base subtracted before it maps. A directory, an array or a target
+    // that does not resolve on a shipped image means the arithmetic or the
+    // width (4 bytes in PE32, 8 in PE32+) is wrong, not that the image is odd.
+    assert_eq!(
+        tls_directories_unmapped, 0,
+        "the TLS directory does not map on real binaries"
+    );
+    assert_eq!(
+        tls_directories_truncated, 0,
+        "a TLS directory does not fit in the file on real binaries"
+    );
+    assert_eq!(
+        tls_arrays_unmapped, 0,
+        "AddressOfCallBacks does not map on real binaries"
+    );
+    assert_eq!(
+        tls_arrays_unterminated, 0,
+        "a TLS callback array has no terminator on real binaries"
+    );
+    assert_eq!(
+        tls_arrays_truncated, 0,
+        "a TLS callback array runs past the file on real binaries"
+    );
+    assert_eq!(
+        tls_unmapped_targets, 0,
+        "a TLS callback address does not resolve to the image on real binaries"
+    );
+    assert_eq!(
+        tls_limit, 0,
+        "the TLS callback budget fired on real binaries"
+    );
+    // TLS is optional and uncommon compared with imports or resources, so the
+    // count is reported rather than bounded: a sample may legitimately hold few.
     assert!(
         unexpected_structural.is_empty(),
         "structural rules fire on real binaries outside the documented cases; every hit is a \

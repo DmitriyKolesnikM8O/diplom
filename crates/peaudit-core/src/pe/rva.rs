@@ -142,6 +142,14 @@ impl RvaResolution {
     }
 }
 
+/// Returns `true` if `rva` lies inside the section span under the
+/// specification model (`VirtualSize`).
+fn section_span_contains(section: &SectionHeader, rva: u32) -> bool {
+    u64::from(rva)
+        .checked_sub(u64::from(section.virtual_address))
+        .is_some_and(|delta| delta < u64::from(section.virtual_size))
+}
+
 /// Translates `rva` under `strategy`, or returns [`None`] if no section admits
 /// the RVA.
 fn map_in_section(section: &SectionHeader, rva: u32, strategy: RvaStrategy) -> Option<RvaMapping> {
@@ -207,6 +215,25 @@ impl PeFile {
             loader: self.map_rva(rva, RvaStrategy::Loader),
             max_virtual_raw: self.map_rva(rva, RvaStrategy::MaxVirtualRaw),
         }
+    }
+
+    /// Returns the index of the first section whose span contains `rva`.
+    ///
+    /// The span follows [`RvaStrategy::Spec`] (`VirtualSize`), the same model
+    /// [`PeFile::map_rva`] uses, and overlapping sections resolve to the first
+    /// in table order for the same reason. An RVA below `SizeOfHeaders` belongs
+    /// to the headers, not to a section, and yields [`None`].
+    #[must_use]
+    pub fn section_index_of_rva(&self, rva: u32) -> Option<usize> {
+        let in_headers = self
+            .optional
+            .is_some_and(|optional| u64::from(rva) < u64::from(optional.size_of_headers));
+        if in_headers {
+            return None;
+        }
+        self.sections
+            .iter()
+            .position(|section| section_span_contains(section, rva))
     }
 
     /// Translates a file offset back into an RVA.
@@ -501,6 +528,34 @@ mod tests {
         assert_eq!(disagreement.spec, RvaMapping::ZeroFill);
         assert_eq!(disagreement.loader, RvaMapping::ZeroFill);
         assert_eq!(disagreement.max_virtual_raw, RvaMapping::FileOffset(0x400));
+    }
+
+    #[test]
+    fn section_index_follows_the_spec_span() {
+        let file = image(&[raw(0x1000, 0x1000, 0x200, 0x200)]);
+        assert_eq!(file.section_index_of_rva(0x100), None);
+        assert_eq!(file.section_index_of_rva(0x1000), Some(0));
+        assert_eq!(file.section_index_of_rva(0x1FFF), Some(0));
+        assert_eq!(file.section_index_of_rva(0x2000), None);
+    }
+
+    #[test]
+    fn section_index_picks_the_first_overlap() {
+        let file = image(&[
+            raw(0x1000, 0x1000, 0x200, 0x200),
+            raw(0x1800, 0x1000, 0x200, 0x400),
+        ]);
+        assert_eq!(file.section_index_of_rva(0x1900), Some(0));
+        assert_eq!(file.section_index_of_rva(0x2000), Some(1));
+    }
+
+    #[test]
+    fn section_index_ignores_raw_data_past_virtual_size() {
+        // T24: a section whose raw data extends past VirtualSize covers only
+        // the virtual part under the specification.
+        let file = image(&[raw(0x1000, 0x100, 0x200, 0x200)]);
+        assert_eq!(file.section_index_of_rva(0x10FF), Some(0));
+        assert_eq!(file.section_index_of_rva(0x1100), None);
     }
 
     #[test]

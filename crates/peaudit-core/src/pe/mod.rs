@@ -33,6 +33,7 @@ pub mod resources;
 pub mod rich;
 pub mod rva;
 pub mod section;
+pub mod tls;
 
 use crate::bytes::Reader;
 use crate::codes;
@@ -54,6 +55,7 @@ pub use resources::{
 pub use rich::{RichEntry, RichHeader};
 pub use rva::{RvaMapping, RvaResolution, RvaStrategy};
 pub use section::SectionHeader;
+pub use tls::{TlsCallback, TlsDirectory};
 
 /// A NUL-terminated string that was located in the file.
 ///
@@ -209,6 +211,12 @@ pub struct PeFile {
     pub exports: ExportTable,
     /// The resource tree, as far as it could be walked.
     pub resources: ResourceTree,
+    /// The TLS directory, as far as it could be read.
+    ///
+    /// Callback addresses stay VAs, as the file stores them; the model also
+    /// carries the RVA and mapping derived from `ImageBase` so a rule does not
+    /// repeat the arithmetic.
+    pub tls: TlsDirectory,
     /// The Rich header, present when the file carries a genuine one.
     ///
     /// The block is not part of the loader's model: Windows ignores it, so a
@@ -364,6 +372,7 @@ impl Parser<'_> {
         self.parse_imports();
         self.parse_exports();
         self.parse_resources();
+        self.parse_tls();
     }
 
     /// Parses the import directory after the headers and sections are known.
@@ -387,6 +396,13 @@ impl Parser<'_> {
     fn parse_resources(&mut self) {
         let (tree, diagnostics) = resources::parse(self.data, &self.file, self.limits);
         self.file.resources = tree;
+        self.file.diagnostics.extend(diagnostics);
+    }
+
+    /// Parses the TLS directory with the same constraints as imports.
+    fn parse_tls(&mut self) {
+        let (directory, diagnostics) = tls::parse(self.data, &self.file, self.limits);
+        self.file.tls = directory;
         self.file.diagnostics.extend(diagnostics);
     }
 
