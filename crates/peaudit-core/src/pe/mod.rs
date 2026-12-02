@@ -22,6 +22,7 @@
 //! zero sections, produces no diagnostic: the model represents it faithfully
 //! (an empty vector) and a rule reports it.
 
+pub mod cert;
 pub mod checksum;
 pub mod coff;
 pub mod debug;
@@ -42,6 +43,7 @@ use crate::error::{DiagCode, DiagSeverity, Diagnostic, ErrorKind, ParseError};
 use crate::limits::Limits;
 use crate::spec;
 
+pub use cert::{CertificateEntry, CertificateTable};
 pub use checksum::{ChecksumInfo, compute_checksum};
 pub use coff::CoffHeader;
 pub use debug::{CodeView, DebugDirectory, DebugEntry};
@@ -225,6 +227,11 @@ pub struct PeFile {
     /// addressed (`PointerToRawData` and `AddressOfRawData`), so a
     /// disagreement between a debugger and the loader stays visible.
     pub debug: DebugDirectory,
+    /// The attribute certificate table, as far as it could be read.
+    ///
+    /// Its directory entry holds a file offset, not an RVA, and the payload of
+    /// each record is a PKCS#7 blob that is kept opaque.
+    pub certificates: CertificateTable,
     /// The Rich header, present when the file carries a genuine one.
     ///
     /// The block is not part of the loader's model: Windows ignores it, so a
@@ -382,6 +389,7 @@ impl Parser<'_> {
         self.parse_resources();
         self.parse_tls();
         self.parse_debug();
+        self.parse_certificates();
     }
 
     /// Parses the import directory after the headers and sections are known.
@@ -419,6 +427,13 @@ impl Parser<'_> {
     fn parse_debug(&mut self) {
         let (directory, diagnostics) = debug::parse(self.data, &self.file, self.limits);
         self.file.debug = directory;
+        self.file.diagnostics.extend(diagnostics);
+    }
+
+    /// Parses the attribute certificate table with the same constraints.
+    fn parse_certificates(&mut self) {
+        let (table, diagnostics) = cert::parse(self.data, &self.file, self.limits);
+        self.file.certificates = table;
         self.file.diagnostics.extend(diagnostics);
     }
 

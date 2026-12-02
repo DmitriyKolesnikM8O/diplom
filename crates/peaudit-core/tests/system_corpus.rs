@@ -209,6 +209,17 @@ fn system_corpus_parses_without_errors() {
     let mut pdb_paths = 0usize;
     let mut pdb_paths_truncated = 0usize;
     let mut debug_limit = 0usize;
+    let mut files_with_certificates = 0usize;
+    let mut certificate_entries = 0usize;
+    let mut pkcs_entries = 0usize;
+    let mut certificate_truncated = 0usize;
+    let mut certificate_size_not_aligned = 0usize;
+    let mut certificate_outside_file = 0usize;
+    let mut certificate_invalid_lengths = 0usize;
+    let mut certificate_past_table = 0usize;
+    let mut certificate_payloads_outside = 0usize;
+    let mut certificate_unparsed = 0usize;
+    let mut certificate_limit = 0usize;
     let mut rich_headers = 0usize;
     let mut rich_mismatches = 0usize;
     let mut rich_zeroed = 0usize;
@@ -398,6 +409,21 @@ fn system_corpus_parses_without_errors() {
         }
         debug_limit += usize::from(debug.limit_exceeded);
 
+        let certificates = &file.certificates;
+        files_with_certificates += usize::from(!certificates.is_absent());
+        certificate_entries += certificates.entries.len();
+        certificate_truncated += usize::from(certificates.truncated);
+        certificate_size_not_aligned += usize::from(certificates.size_not_aligned);
+        certificate_outside_file += usize::from(certificates.is_outside_file());
+        certificate_unparsed += usize::from(certificates.unparsed_bytes != 0);
+        certificate_limit += usize::from(certificates.limit_exceeded);
+        for entry in &certificates.entries {
+            pkcs_entries += usize::from(entry.is_pkcs_signed_data());
+            certificate_invalid_lengths += usize::from(entry.invalid_length);
+            certificate_past_table += usize::from(entry.past_table);
+            certificate_payloads_outside += usize::from(entry.payload_outside_file);
+        }
+
         let context = AnalysisContext {
             data: &bytes,
             file: &file,
@@ -535,6 +561,17 @@ fn system_corpus_parses_without_errors() {
          directories {debug_truncated}, sizes with trailing bytes {debug_trailing}, unmapped \
          entry RVAs {debug_rva_unmapped}, payloads outside the file {debug_payloads_outside}, \
          truncated PDB paths {pdb_paths_truncated}, entry limit {debug_limit}"
+    );
+    println!(
+        "  certificates: {files_with_certificates} files, {certificate_entries} records, \
+         {pkcs_entries} PKCS#7"
+    );
+    println!(
+        "  certificate problems: truncated tables {certificate_truncated}, sizes not aligned \
+         {certificate_size_not_aligned}, tables outside the file {certificate_outside_file}, \
+         invalid lengths {certificate_invalid_lengths}, records past the table \
+         {certificate_past_table}, payloads outside the file {certificate_payloads_outside}, \
+         tables with unparsed bytes {certificate_unparsed}, record limit {certificate_limit}"
     );
     println!("  findings: {findings_total}");
     println!(
@@ -777,6 +814,51 @@ fn system_corpus_parses_without_errors() {
     assert!(
         pdb_paths > 0,
         "no PDB path in {codeview_records} CodeView records; the header size may be wrong"
+    );
+    // Every signed image carries one PKCS#7 record in the certificate table,
+    // and the table is padded to whole 8-byte units. A shipped signature that
+    // does not fit the file, a length below the header or leftovers inside the
+    // table would mean the walk misread the layout.
+    assert_eq!(
+        certificate_truncated, 0,
+        "a certificate table runs past the file on real binaries"
+    );
+    assert_eq!(
+        certificate_size_not_aligned, 0,
+        "a certificate table size is not a multiple of 8 on real binaries"
+    );
+    assert_eq!(
+        certificate_outside_file, 0,
+        "a declared certificate table lies entirely outside the file on real binaries"
+    );
+    assert_eq!(
+        certificate_invalid_lengths, 0,
+        "a WIN_CERTIFICATE length is below the header size on real binaries"
+    );
+    assert_eq!(
+        certificate_past_table, 0,
+        "a WIN_CERTIFICATE record reaches past its table on real binaries"
+    );
+    assert_eq!(
+        certificate_payloads_outside, 0,
+        "certificate data lies outside the file on real binaries"
+    );
+    assert_eq!(
+        certificate_unparsed, 0,
+        "a certificate table has unparsed bytes on real binaries"
+    );
+    assert_eq!(
+        certificate_limit, 0,
+        "the certificate record budget fired on real binaries"
+    );
+    assert!(
+        pkcs_entries > 0,
+        "no PKCS#7 record in {} certificate tables; the directory field may be read as an RVA",
+        files_with_certificates
+    );
+    assert!(
+        certificate_entries >= files_with_certificates,
+        "only {certificate_entries} records in {files_with_certificates} tables; a table is empty"
     );
     // TLS is optional and uncommon compared with imports or resources, so the
     // count is reported rather than bounded: a sample may legitimately hold few.

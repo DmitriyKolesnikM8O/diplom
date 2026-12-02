@@ -56,6 +56,8 @@ pub struct Limits {
     pub max_tls_callbacks: usize,
     /// Maximum number of debug directory entries. Default: 65536.
     pub max_debug_entries: usize,
+    /// Maximum number of `WIN_CERTIFICATE` records. Default: 65536.
+    pub max_certificates: usize,
     /// Maximum sliding window size used for entropy analysis. Default: 4096.
     pub max_entropy_window: usize,
 }
@@ -73,6 +75,7 @@ impl Default for Limits {
             max_thunks_per_import: 65536,
             max_tls_callbacks: 65536,
             max_debug_entries: 65536,
+            max_certificates: 65536,
             max_entropy_window: 4096,
         }
     }
@@ -183,6 +186,15 @@ impl Limits {
         self.check_usize(count, self.max_debug_entries, offset, "debug entry count")
     }
 
+    /// Checks a certificate record count against [`Limits::max_certificates`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `LimitExceeded` if `count` is too large.
+    pub fn check_certificates(&self, count: usize, offset: usize) -> Result<(), ParseError> {
+        self.check_usize(count, self.max_certificates, offset, "certificate count")
+    }
+
     fn check_usize(
         &self,
         value: usize,
@@ -217,6 +229,7 @@ mod tests {
         assert_eq!(limits.max_thunks_per_import, 65536);
         assert_eq!(limits.max_tls_callbacks, 65536);
         assert_eq!(limits.max_debug_entries, 65536);
+        assert_eq!(limits.max_certificates, 65536);
         assert_eq!(limits.max_entropy_window, 4096);
     }
 
@@ -334,6 +347,13 @@ mod tests {
                 .unwrap_err()
                 .context(),
             "debug entry count"
+        );
+        assert_eq!(
+            limits
+                .check_certificates(limits.max_certificates + 1, 0)
+                .unwrap_err()
+                .context(),
+            "certificate count"
         );
     }
 
