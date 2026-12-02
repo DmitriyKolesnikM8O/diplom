@@ -1,6 +1,6 @@
 # Схема отчёта `peaudit`
 
-- **Версия схемы:** `1.3` (`Report::SCHEMA_VERSION`)
+- **Версия схемы:** `1.4` (`Report::SCHEMA_VERSION`)
 - **Машинная схема:** [`report.schema.json`](report.schema.json)
 - **Реализация:** `crates/peaudit-core/src/report/mod.rs`
 - **Проверка:** `crates/peaudit-core/tests/report_schema.rs`
@@ -34,7 +34,7 @@
 
 ```json
 {
-  "schema_version": "1.3",
+  "schema_version": "1.4",
   "tool": { "name": "peaudit", "version": "0.1.0" },
   "file": {
     "size": 1024,
@@ -118,7 +118,7 @@
 
 | Поле | Тип | Смысл |
 |---|---|---|
-| `schema_version` | string | `"1.3"`; часть контракта, а не метаданные сборки |
+| `schema_version` | string | `"1.4"`; часть контракта, а не метаданные сборки |
 | `tool` | object | `name` и `version` инструмента |
 | `file` | object | `size` всегда; `path`, `sha256`, `sha1`, `md5` — по наличию |
 | `parse` | object | `status`, `format`, `machine`, `diagnostics` |
@@ -163,7 +163,7 @@
 | `title` | короткое название правила |
 | `severity` | насколько плохо, если находка верна |
 | `confidence` | насколько правило уверено |
-| `category` | `dos`, `coff`, `optional`, `section`, `rich`, `overlay`, `entropy` |
+| `category` | `dos`, `coff`, `optional`, `section`, `export`, `import`, `rich`, `overlay`, `entropy`, `resource`, `tls`, `debug`, `certificate` |
 | `profiles` | профили, в которых находка учитывается |
 | `message` | что именно найдено, с числами |
 | `evidence[]` | `field`, `offset`, `expected`, `actual` — проверяемо руками |

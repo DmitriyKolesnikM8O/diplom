@@ -22,7 +22,7 @@
 )]
 
 use peaudit_core::analysis::{AnalysisOptions, analyze};
-use peaudit_core::pe::{optional, section};
+use peaudit_core::pe::{coff, optional, section};
 use peaudit_core::report::Report;
 use peaudit_core::testutil::PeBuilder;
 use serde_json::Value;
@@ -34,9 +34,22 @@ fn schema() -> Value {
     serde_json::from_str(&text).expect("schema is valid JSON")
 }
 
+/// Marks the fixture as a DLL.
+///
+/// A DLL may legitimately import nothing, while an EXE without imports is
+/// `PE-IMP-004`; these fixtures are meant to trip exactly the rules they name.
+fn mark_dll(builder: &mut PeBuilder) {
+    let offset = builder.coff_offset() + coff::CHARACTERISTICS_OFFSET;
+    assert!(builder.patch_u16(
+        offset,
+        coff::FILE_EXECUTABLE_IMAGE | coff::FILE_32BIT_MACHINE | coff::FILE_DLL
+    ));
+}
+
 /// Builds a fixture with several independent defects.
 fn dirty_builder() -> PeBuilder {
     let mut builder = PeBuilder::pe32();
+    mark_dll(&mut builder);
     let optional_offset = builder.optional_offset();
 
     assert!(builder.patch_u32(optional_offset + optional::SIZE_OF_IMAGE_OFFSET, 0x1000));
@@ -54,7 +67,9 @@ fn dirty_builder() -> PeBuilder {
 }
 
 fn clean_report() -> Report {
-    analyze(PeBuilder::pe32().bytes(), &AnalysisOptions::default())
+    let mut builder = PeBuilder::pe32();
+    mark_dll(&mut builder);
+    analyze(builder.bytes(), &AnalysisOptions::default())
 }
 
 fn report_json(report: &Report) -> Value {

@@ -4,7 +4,7 @@
 > Источник — `RuleMeta` каждого правила в `crates/peaudit-core/src/analysis/rules/`.
 > Каталог-бэклог (что ещё планируется) — `materials/rules_catalog.md`.
 
-Всего правил: 32.
+Всего правил: 40.
 
 | ID | Severity | Confidence | Profiles | Правило |
 |---|---|---|---|---|
@@ -23,6 +23,14 @@
 | `PE-SEC-007` | high | high | security | Секция одновременно записываемая и исполняемая |
 | `PE-SEC-012` | high | high | spec, loader, security | Сырые данные секции внутри заголовков |
 | `PE-SEC-013` | medium | high | spec, security | Хвостовые пустые секции |
+| `PE-EXP-001` | high | high | spec, loader, security | Директория экспортов вне образа |
+| `PE-EXP-002` | medium | high | spec, security | Forwarded export вне образа |
+| `PE-EXP-003` | medium | high | spec, security | Несогласованные массивы экспорта |
+| `PE-IMP-001` | high | high | spec, loader, security | Директория импортов вне образа |
+| `PE-IMP-002` | high | high | spec, loader, security | Цикл или переполнение дескрипторов импорта |
+| `PE-IMP-003` | high | high | spec, loader, security | Thunk или имя импорта вне границ |
+| `PE-IMP-004` | low | medium | security | Нет импортов или только ординалы |
+| `PE-IMP-005` | info | low | security | Подозрительный набор API |
 | `PE-RICH-001` | medium | high | security | Невалидный ключ Rich |
 | `PE-RICH-002` | medium | high | security | Зануление Rich-заголовка |
 | `PE-RICH-004` | low | medium | security | Несогласованные build ID |
@@ -190,6 +198,86 @@ PointerToRawData меньше SizeOfHeaders: объявленные данные
 - **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
 
 В конце таблицы объявлены секции с нулевыми VirtualSize и SizeOfRawData. Они ничего не отображают, но входят в NumberOfSections: инструменты, читающие таблицу целиком, и инструменты, останавливающиеся на первой пустой секции, увидят разное число секций. Это классический приём расхождения парсеров.
+
+## PE-EXP-001 — Директория экспортов вне образа
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** export
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Каталог экспортов объявлен, но его RVA не отображается в секцию либо сам 40-байтный IMAGE_EXPORT_DIRECTORY не помещается в файл. Загрузчик читает этот заголовок при загрузке модуля, поэтому неверный адрес означает, что экспортируемые функции описаны не там, где лежат, и разбор по объявленной структуре ничего не значит.
+
+## PE-EXP-002 — Forwarded export вне образа
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** export
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Экспорт помечен как forwarded — его RVA указывает внутрь каталога экспортов, где должна лежать строка Module.Function, — но строка не читается или не имеет формы Module.Function. Загрузчик пытается перенаправить вызов по этой строке, поэтому повреждённый форвардер означает, что адрес подменён или каталог перенесён.
+
+## PE-EXP-003 — Несогласованные массивы экспорта
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** export
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Таблицы адресов, имён и ординалов описывают один и тот же набор функций, поэтому их объявленные длины должны сходиться, а каждый индекс в таблице ординалов — попадать в таблицу адресов. Расхождение означает, что каталог правили по частям: загрузчик и статический анализ увидят разные наборы экспортов.
+
+## PE-IMP-001 — Директория импортов вне образа
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** import
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Каталог импортов объявлен, но его RVA не отображается ни в одну секцию либо объявленный размер выходит за конец файла. Загрузчик не сможет прочитать дескрипторы: он либо откажется загружать образ, либо прочитает по этому адресу чужие байты. Оба варианта означают, что таблица импортов описана не там, где лежит.
+
+## PE-IMP-002 — Цикл или переполнение дескрипторов импорта
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** import
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Цепочка IMAGE_IMPORT_DESCRIPTOR должна заканчиваться полностью нулевым дескриптором. Без него загрузчик читает следующий блок как ещё один импорт: это либо ошибка компоновки, либо способ заставить анализатор и загрузчик увидеть разные таблицы. Разбор останавливает конец файла или safety-лимит, поэтому истинное число дескрипторов может быть больше прочитанного.
+
+## PE-IMP-003 — Thunk или имя импорта вне границ
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** import
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Таблица thunk'ов, запись IMAGE_IMPORT_BY_NAME или имя модуля не отображаются в файл. Загрузчик разрешает импорт по этим адресам, поэтому нечитаемая запись означает, что таблица описывает не то, что в файле: адрес подменён, секция усечена или таблица перенесена.
+
+## PE-IMP-004 — Нет импортов или только ординалы
+
+- **Severity:** low
+- **Confidence:** medium
+- **Category:** import
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Пользовательский EXE обычно импортирует хотя бы функции среды выполнения. Пустая таблица импортов характерна для шелл-кода, упакованных заглушек и образов, которые разрешают API сами. Импорт только по ординалам скрывает имена функций от статического анализа. Правило описательное: оно отмечает свойство файла, а не доказывает вредоносность.
+
+## PE-IMP-005 — Подозрительный набор API
+
+- **Severity:** info
+- **Confidence:** low
+- **Category:** import
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Один модуль импортирует и запись в память другого процесса, и создание потока в нём. Это минимальный набор для классической инъекции кода. Правило — заметка с нулевым весом: те же функции вызывают отладчики, установщики и средства мониторинга, поэтому совпадение само по себе ничего не доказывает и не должно менять оценку.
 
 ## PE-RICH-001 — Невалидный ключ Rich
 

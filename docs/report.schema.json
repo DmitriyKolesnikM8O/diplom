@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/DmitriyKolesnikM8O/diplom/docs/report.schema.json",
   "title": "peaudit report",
-  "description": "Machine-readable analysis report, schema version 1.3. The same input bytes and options produce a byte-identical document: there are no timestamps and no unordered collections.",
+  "description": "Machine-readable analysis report, schema version 1.4. The same input bytes and options produce a byte-identical document: there are no timestamps and no unordered collections.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,7 +18,7 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "enum": ["1.3"]
+      "enum": ["1.4"]
     },
     "tool": { "$ref": "#/definitions/tool" },
     "file": { "$ref": "#/definitions/file" },
@@ -141,7 +141,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["dos", "coff", "optional", "section", "rich", "overlay", "entropy"]
+          "enum": ["dos", "coff", "optional", "section", "export", "import", "rich", "overlay", "entropy", "resource", "tls", "debug", "certificate"]
         },
         "profiles": {
           "type": "array",

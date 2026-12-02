@@ -124,11 +124,15 @@ fn describe(file: &PeFile) -> String {
 /// - `PE-OVL-*`: `amdsmi.exe`, a driver installer, carries an 11 MiB appended
 ///   blob after the image; overlay findings are exactly what those rules exist
 ///   to report.
+/// - `PE-IMP-005`: `dbgeng.dll`, the Windows debugger engine, imports both
+///   `WriteProcessMemory` and `CreateRemoteThread` because that is how a
+///   debugger works. The rule is a zero-weight note precisely so that this
+///   combination is visible without being treated as evidence.
 ///
 /// Any other structural finding on a system image is treated as a false
 /// positive until proven otherwise.
 fn is_expected_structural(id: &str) -> bool {
-    matches!(id, "PE-OPT-008" | "PE-RICH-001") || id.starts_with("PE-OVL-")
+    matches!(id, "PE-OPT-008" | "PE-RICH-001" | "PE-IMP-005") || id.starts_with("PE-OVL-")
 }
 
 #[test]

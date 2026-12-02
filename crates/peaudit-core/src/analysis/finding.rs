@@ -128,12 +128,24 @@ pub enum Category {
     OptionalHeader,
     /// Section table and section contents.
     Section,
+    /// Export directory and what the image offers to other modules.
+    Export,
+    /// Import directory and what the image needs from other modules.
+    Import,
     /// Rich header in the DOS stub.
     Rich,
     /// Data outside the sections: overlay and certificate table.
     Overlay,
     /// Byte-distribution measurements of the file or a section.
     Entropy,
+    /// Resource directory and its tree of nodes.
+    Resource,
+    /// Thread-local storage directory and its callbacks.
+    Tls,
+    /// Debug directory and the records that point at debug data.
+    Debug,
+    /// Certificate table and its `WIN_CERTIFICATE` entries.
+    Certificate,
 }
 
 impl Category {
@@ -145,9 +157,15 @@ impl Category {
             Self::Coff => "coff",
             Self::OptionalHeader => "optional",
             Self::Section => "section",
+            Self::Export => "export",
+            Self::Import => "import",
             Self::Rich => "rich",
             Self::Overlay => "overlay",
             Self::Entropy => "entropy",
+            Self::Resource => "resource",
+            Self::Tls => "tls",
+            Self::Debug => "debug",
+            Self::Certificate => "certificate",
         }
     }
 }

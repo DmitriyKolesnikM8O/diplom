@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 
 use assert_cmd::Command;
-use peaudit_core::pe::{optional, section};
+use peaudit_core::pe::{coff, optional, section};
 use peaudit_core::testutil::PeBuilder;
 use predicates::prelude::*;
 use serde_json::Value;
@@ -23,13 +23,28 @@ fn peaudit() -> Command {
     Command::cargo_bin("peaudit").expect("binary is built")
 }
 
+/// Marks the fixture as a DLL.
+///
+/// A DLL may legitimately import nothing, while an EXE without imports is
+/// `PE-IMP-004`; a clean fixture must trip exactly one rule, or none.
+fn mark_dll(builder: &mut PeBuilder) {
+    let offset = builder.coff_offset() + coff::CHARACTERISTICS_OFFSET;
+    assert!(builder.patch_u16(
+        offset,
+        coff::FILE_EXECUTABLE_IMAGE | coff::FILE_32BIT_MACHINE | coff::FILE_DLL
+    ));
+}
+
 fn clean_pe() -> Vec<u8> {
-    PeBuilder::pe32().into_bytes()
+    let mut builder = PeBuilder::pe32();
+    mark_dll(&mut builder);
+    builder.into_bytes()
 }
 
 /// Writable and executable section: `PE-SEC-007`, high, `security` profile.
 fn writable_executable_pe() -> Vec<u8> {
     let mut builder = PeBuilder::pe32();
+    mark_dll(&mut builder);
     let offset = builder.sections_offset() + section::CHARACTERISTICS_OFFSET;
     assert!(builder.patch_u32(
         offset,
@@ -86,7 +101,7 @@ fn a_clean_file_exits_zero_and_reports_clean_verdicts() {
 
     assert_eq!(output.status.code(), Some(0));
     let report = json_report(&output.stdout);
-    assert_eq!(report["schema_version"], "1.3");
+    assert_eq!(report["schema_version"], "1.4");
     assert_eq!(report["parse"]["status"], "complete");
     assert_eq!(report["verdicts"]["spec"]["score"], 0);
     assert_eq!(report["verdicts"]["loader"]["score"], 0);
@@ -174,7 +189,7 @@ fn stdin_is_read_with_a_dash() {
         .write_stdin(clean_pe())
         .assert()
         .success()
-        .stdout(predicate::str::contains("\"schema_version\":\"1.3\""));
+        .stdout(predicate::str::contains("\"schema_version\":\"1.4\""));
 }
 
 #[test]

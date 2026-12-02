@@ -23,7 +23,7 @@ use crate::pe::PeFile;
 /// A breaking change bumps the major part; a new optional field bumps the minor
 /// part. The value is part of the JSON document, so a consumer can refuse a
 /// report it does not understand.
-pub const SCHEMA_VERSION: &str = "1.3";
+pub const SCHEMA_VERSION: &str = "1.4";
 
 /// A complete analysis of one file.
 #[derive(Debug, Clone, Serialize)]

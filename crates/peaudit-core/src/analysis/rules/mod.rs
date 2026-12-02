@@ -13,6 +13,8 @@
 
 pub mod coff;
 pub mod entropy;
+pub mod exports;
+pub mod imports;
 pub mod optional;
 pub mod overlay;
 pub mod rich;

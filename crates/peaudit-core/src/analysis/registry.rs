@@ -19,6 +19,8 @@ static RULES: LazyLock<Vec<&'static dyn Rule>> = LazyLock::new(|| {
     all.extend_from_slice(rules::coff::RULES);
     all.extend_from_slice(rules::optional::RULES);
     all.extend_from_slice(rules::section::RULES);
+    all.extend_from_slice(rules::exports::RULES);
+    all.extend_from_slice(rules::imports::RULES);
     all.extend_from_slice(rules::rich::RULES);
     all.extend_from_slice(rules::overlay::RULES);
     all.extend_from_slice(rules::entropy::RULES);
