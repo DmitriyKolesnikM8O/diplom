@@ -24,6 +24,7 @@
 
 pub mod checksum;
 pub mod coff;
+pub mod debug;
 pub mod dos;
 pub mod exports;
 pub mod imports;
@@ -43,6 +44,7 @@ use crate::spec;
 
 pub use checksum::{ChecksumInfo, compute_checksum};
 pub use coff::CoffHeader;
+pub use debug::{CodeView, DebugDirectory, DebugEntry};
 pub use dos::DosHeader;
 pub use exports::{ExportArray, ExportFunction, ExportName, ExportTable};
 pub use imports::{ImportDescriptor, ImportTable, ImportThunk, ImportThunkKind, ThunkTable};
@@ -217,6 +219,12 @@ pub struct PeFile {
     /// carries the RVA and mapping derived from `ImageBase` so a rule does not
     /// repeat the arithmetic.
     pub tls: TlsDirectory,
+    /// The debug directory, as far as it could be read.
+    ///
+    /// The array is flat, but each entry keeps both ways the payload is
+    /// addressed (`PointerToRawData` and `AddressOfRawData`), so a
+    /// disagreement between a debugger and the loader stays visible.
+    pub debug: DebugDirectory,
     /// The Rich header, present when the file carries a genuine one.
     ///
     /// The block is not part of the loader's model: Windows ignores it, so a
@@ -373,6 +381,7 @@ impl Parser<'_> {
         self.parse_exports();
         self.parse_resources();
         self.parse_tls();
+        self.parse_debug();
     }
 
     /// Parses the import directory after the headers and sections are known.
@@ -403,6 +412,13 @@ impl Parser<'_> {
     fn parse_tls(&mut self) {
         let (directory, diagnostics) = tls::parse(self.data, &self.file, self.limits);
         self.file.tls = directory;
+        self.file.diagnostics.extend(diagnostics);
+    }
+
+    /// Parses the debug directory with the same constraints as imports.
+    fn parse_debug(&mut self) {
+        let (directory, diagnostics) = debug::parse(self.data, &self.file, self.limits);
+        self.file.debug = directory;
         self.file.diagnostics.extend(diagnostics);
     }
 

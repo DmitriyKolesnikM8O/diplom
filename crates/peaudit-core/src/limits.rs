@@ -54,6 +54,8 @@ pub struct Limits {
     pub max_thunks_per_import: usize,
     /// Maximum number of TLS callbacks per directory. Default: 65536.
     pub max_tls_callbacks: usize,
+    /// Maximum number of debug directory entries. Default: 65536.
+    pub max_debug_entries: usize,
     /// Maximum sliding window size used for entropy analysis. Default: 4096.
     pub max_entropy_window: usize,
 }
@@ -70,6 +72,7 @@ impl Default for Limits {
             max_string_len: 4096,
             max_thunks_per_import: 65536,
             max_tls_callbacks: 65536,
+            max_debug_entries: 65536,
             max_entropy_window: 4096,
         }
     }
@@ -171,6 +174,15 @@ impl Limits {
         self.check_usize(count, self.max_tls_callbacks, offset, "TLS callback count")
     }
 
+    /// Checks a debug entry count against [`Limits::max_debug_entries`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `LimitExceeded` if `count` is too large.
+    pub fn check_debug_entries(&self, count: usize, offset: usize) -> Result<(), ParseError> {
+        self.check_usize(count, self.max_debug_entries, offset, "debug entry count")
+    }
+
     fn check_usize(
         &self,
         value: usize,
@@ -204,6 +216,7 @@ mod tests {
         assert_eq!(limits.max_string_len, 4096);
         assert_eq!(limits.max_thunks_per_import, 65536);
         assert_eq!(limits.max_tls_callbacks, 65536);
+        assert_eq!(limits.max_debug_entries, 65536);
         assert_eq!(limits.max_entropy_window, 4096);
     }
 
@@ -314,6 +327,13 @@ mod tests {
                 .unwrap_err()
                 .context(),
             "TLS callback count"
+        );
+        assert_eq!(
+            limits
+                .check_debug_entries(limits.max_debug_entries + 1, 0)
+                .unwrap_err()
+                .context(),
+            "debug entry count"
         );
     }
 

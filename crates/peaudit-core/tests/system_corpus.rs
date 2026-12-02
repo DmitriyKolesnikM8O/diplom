@@ -198,6 +198,17 @@ fn system_corpus_parses_without_errors() {
     let mut tls_arrays_truncated = 0usize;
     let mut tls_unmapped_targets = 0usize;
     let mut tls_limit = 0usize;
+    let mut files_with_debug = 0usize;
+    let mut debug_entries = 0usize;
+    let mut debug_directories_unmapped = 0usize;
+    let mut debug_truncated = 0usize;
+    let mut debug_trailing = 0usize;
+    let mut debug_rva_unmapped = 0usize;
+    let mut debug_payloads_outside = 0usize;
+    let mut codeview_records = 0usize;
+    let mut pdb_paths = 0usize;
+    let mut pdb_paths_truncated = 0usize;
+    let mut debug_limit = 0usize;
     let mut rich_headers = 0usize;
     let mut rich_mismatches = 0usize;
     let mut rich_zeroed = 0usize;
@@ -360,6 +371,33 @@ fn system_corpus_parses_without_errors() {
             .count();
         tls_limit += usize::from(tls.limit_exceeded);
 
+        let debug = &file.debug;
+        files_with_debug += usize::from(!debug.is_absent());
+        debug_entries += debug.entries.len();
+        debug_directories_unmapped += usize::from(debug.is_unmapped());
+        debug_truncated += usize::from(debug.truncated);
+        debug_trailing += usize::from(debug.trailing_bytes != 0);
+        debug_rva_unmapped += debug
+            .entries
+            .iter()
+            .filter(|entry| entry.rva_unmapped())
+            .count();
+        debug_payloads_outside += debug
+            .entries
+            .iter()
+            .filter(|entry| entry.data_outside_file)
+            .count();
+        for entry in &debug.entries {
+            if let Some(codeview) = &entry.codeview {
+                codeview_records += 1;
+                if codeview.pdb_path.is_some() {
+                    pdb_paths += 1;
+                }
+                pdb_paths_truncated += usize::from(codeview.pdb_path_truncated);
+            }
+        }
+        debug_limit += usize::from(debug.limit_exceeded);
+
         let context = AnalysisContext {
             data: &bytes,
             file: &file,
@@ -487,6 +525,16 @@ fn system_corpus_parses_without_errors() {
          {tls_directories_truncated}, unmapped callback arrays {tls_arrays_unmapped}, unterminated \
          arrays {tls_arrays_unterminated}, truncated arrays {tls_arrays_truncated}, unmapped \
          targets {tls_unmapped_targets}, limit {tls_limit}"
+    );
+    println!(
+        "  debug: {files_with_debug} files, {debug_entries} entries, {codeview_records} CodeView \
+         records, {pdb_paths} PDB paths"
+    );
+    println!(
+        "  debug problems: unmapped directories {debug_directories_unmapped}, truncated \
+         directories {debug_truncated}, sizes with trailing bytes {debug_trailing}, unmapped \
+         entry RVAs {debug_rva_unmapped}, payloads outside the file {debug_payloads_outside}, \
+         truncated PDB paths {pdb_paths_truncated}, entry limit {debug_limit}"
     );
     println!("  findings: {findings_total}");
     println!(
@@ -683,6 +731,52 @@ fn system_corpus_parses_without_errors() {
     assert_eq!(
         tls_limit, 0,
         "the TLS callback budget fired on real binaries"
+    );
+    // The debug directory is a flat array of 28-byte records, and each record
+    // addresses its payload twice: PointerToRawData for debuggers, the RVA for
+    // the loader. A shipped image gets both right, so a directory that does not
+    // map, a size that is not a whole number of records, or a payload outside
+    // the file means the parser misread the layout.
+    assert_eq!(
+        debug_directories_unmapped, 0,
+        "the debug directory does not map on real binaries"
+    );
+    assert_eq!(
+        debug_truncated, 0,
+        "the debug directory runs past the file on real binaries"
+    );
+    assert_eq!(
+        debug_trailing, 0,
+        "a debug directory size leaves trailing bytes on real binaries"
+    );
+    assert_eq!(
+        debug_rva_unmapped, 0,
+        "a debug entry RVA does not resolve to the image on real binaries"
+    );
+    assert_eq!(
+        debug_payloads_outside, 0,
+        "a debug payload lies outside the file on real binaries"
+    );
+    assert_eq!(
+        pdb_paths_truncated, 0,
+        "a CodeView PDB path has no terminator on real binaries"
+    );
+    assert_eq!(
+        debug_limit, 0,
+        "the debug entry budget fired on real binaries"
+    );
+    // Compilers that emit a PDB — the normal case for Microsoft toolchains —
+    // leave a CodeView record behind, so an empty result would mean the entry
+    // array or the payload pointer is misread. The exact share is reported, not
+    // asserted: some images ship without debug data on purpose.
+    assert!(
+        codeview_records > 0,
+        "no CodeView record in {} debug-carrying files; the parser may be skipping payloads",
+        files_with_debug
+    );
+    assert!(
+        pdb_paths > 0,
+        "no PDB path in {codeview_records} CodeView records; the header size may be wrong"
     );
     // TLS is optional and uncommon compared with imports or resources, so the
     // count is reported rather than bounded: a sample may legitimately hold few.
