@@ -1,7 +1,8 @@
 //! The rules that ship with `peaudit`.
 //!
 //! Each module covers one structure: COFF header, optional header, section
-//! table, Rich header, overlay and byte-distribution measurements. Rules are
+//! table, import and export directories, resource tree, TLS directory, Rich
+//! header, overlay and byte-distribution measurements. Rules are
 //! independent functions over
 //! [`crate::analysis::rule::AnalysisContext`] and never read each other's
 //! output.
@@ -17,8 +18,10 @@ pub mod exports;
 pub mod imports;
 pub mod optional;
 pub mod overlay;
+pub mod resources;
 pub mod rich;
 pub mod section;
+pub mod tls;
 
 use crate::analysis::registry;
 use crate::pe::SectionHeader;

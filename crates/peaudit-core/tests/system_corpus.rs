@@ -128,11 +128,21 @@ fn describe(file: &PeFile) -> String {
 ///   `WriteProcessMemory` and `CreateRemoteThread` because that is how a
 ///   debugger works. The rule is a zero-weight note precisely so that this
 ///   combination is visible without being treated as evidence.
+/// - `PE-RES-002`: 78 payloads on 63 system images are above 7.2 bits/byte.
+///   They are compressed resources (PNG icons, ICC colour profiles, manifests
+///   stored as `RT_RCDATA`); the rule is `Low` with medium confidence for
+///   exactly this reason and only points at where packed data may live.
+/// - `PE-TLS-001`: 11 system images declare TLS callbacks. Presence alone is an
+///   `Info` note with zero weight: Windows uses the mechanism for runtime
+///   initialisation, and the same mechanism is popular in anti-debugging.
 ///
 /// Any other structural finding on a system image is treated as a false
 /// positive until proven otherwise.
 fn is_expected_structural(id: &str) -> bool {
-    matches!(id, "PE-OPT-008" | "PE-RICH-001" | "PE-IMP-005") || id.starts_with("PE-OVL-")
+    matches!(
+        id,
+        "PE-OPT-008" | "PE-RICH-001" | "PE-IMP-005" | "PE-RES-002" | "PE-TLS-001"
+    ) || id.starts_with("PE-OVL-")
 }
 
 #[test]

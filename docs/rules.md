@@ -4,7 +4,7 @@
 > Источник — `RuleMeta` каждого правила в `crates/peaudit-core/src/analysis/rules/`.
 > Каталог-бэклог (что ещё планируется) — `materials/rules_catalog.md`.
 
-Всего правил: 40.
+Всего правил: 46.
 
 | ID | Severity | Confidence | Profiles | Правило |
 |---|---|---|---|---|
@@ -31,6 +31,12 @@
 | `PE-IMP-003` | high | high | spec, loader, security | Thunk или имя импорта вне границ |
 | `PE-IMP-004` | low | medium | security | Нет импортов или только ординалы |
 | `PE-IMP-005` | info | low | security | Подозрительный набор API |
+| `PE-RES-001` | high | high | spec, loader, security | Цикл, границы или глубина дерева ресурсов |
+| `PE-RES-002` | low | medium | security | Высокая энтропия ресурса |
+| `PE-TLS-001` | info | high | security | TLS callbacks присутствуют |
+| `PE-TLS-002` | high | high | spec, loader, security | TLS вне образа |
+| `PE-TLS-003` | medium | medium | security | Callback в неисполняемой памяти |
+| `PE-TLS-004` | high | high | spec, loader, security | Массив callbacks без терминатора |
 | `PE-RICH-001` | medium | high | security | Невалидный ключ Rich |
 | `PE-RICH-002` | medium | high | security | Зануление Rich-заголовка |
 | `PE-RICH-004` | low | medium | security | Несогласованные build ID |
@@ -278,6 +284,66 @@ PointerToRawData меньше SizeOfHeaders: объявленные данные
 - **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
 
 Один модуль импортирует и запись в память другого процесса, и создание потока в нём. Это минимальный набор для классической инъекции кода. Правило — заметка с нулевым весом: те же функции вызывают отладчики, установщики и средства мониторинга, поэтому совпадение само по себе ничего не доказывает и не должно менять оценку.
+
+## PE-RES-001 — Цикл, границы или глубина дерева ресурсов
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** resource
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Дерево ресурсов должно быть конечным и лежать в файле. Повтор узла на текущем пути превращает рекурсивный обход в бесконечный; узел, чей заголовок или записи не помещаются в файл, описывает данные, которых нет; payload, объявленный за концом файла, загрузчик прочитать не сможет. Отдельно отмечается дерево глубже safety-лимита: парсер не прячет такие узлы молча, а сообщает о них как о находке.
+
+## PE-RES-002 — Высокая энтропия ресурса
+
+- **Severity:** low
+- **Confidence:** medium
+- **Category:** resource
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Payload ресурса больше 4 КиБ имеет энтропию выше 7.2 бит на байт. Сжатые и зашифрованные ресурсы встречаются легитимно, поэтому правило описательное: оно отмечает место, где могут лежать упакованные данные, но не утверждает, что они вредоносны.
+
+## PE-TLS-001 — TLS callbacks присутствуют
+
+- **Severity:** info
+- **Confidence:** high
+- **Category:** tls
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Образ объявляет адреса функций, которые загрузчик вызывает до точки входа. Механизм штатный: его используют инициализация, антиотладочные приёмы и среда выполнения. Правило — заметка с нулевым весом, которая фиксирует факт, но не меняет оценку.
+
+## PE-TLS-002 — TLS вне образа
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** tls
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Директория TLS, массив callbacks или сам callback не отображаются в файл. Все указатели TLS — виртуальные адреса, поэтому неверное значение означает, что загрузчик либо не найдёт функции инициализации, либо прочитает по этому адресу чужие байты. Оба варианта — нарушение структуры, а не эвристика.
+
+## PE-TLS-003 — Callback в неисполняемой памяти
+
+- **Severity:** medium
+- **Confidence:** medium
+- **Category:** tls
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Адрес TLS callback попадает в секцию без права выполнения. Загрузчик передаст управление по этому адресу до точки входа, поэтому вызывать оттуда код нельзя: адрес либо указывает на данные, либо неверно вычислен. Правило смотрит только на флаг секции и не анализирует байты.
+
+## PE-TLS-004 — Массив callbacks без терминатора
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** tls
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Массив адресов TLS callbacks должен заканчиваться нулевым адресом. Без него загрузчик читает следующие байты как продолжение массива: это либо ошибка компоновки, либо способ заставить анализатор и загрузчик увидеть разное число функций инициализации. Разбор останавливает конец файла или safety-лимит, поэтому истинная длина массива может быть больше прочитанной.
 
 ## PE-RICH-001 — Невалидный ключ Rich
 
