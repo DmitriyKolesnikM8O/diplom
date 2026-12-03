@@ -9,8 +9,8 @@
 //!
 //! - The **attribute certificate table** is appended after the sections and is
 //!   not an overlay. Its directory entry points at a file offset, not an RVA.
-//! - Data can also be appended **after** the certificate table (T44, `PE-OVL-004`
-//!   / `PE-CERT-002`), so one `(offset, size)` pair cannot describe every file.
+//! - Data can also be appended **after** the certificate table (T44,
+//!   `PE-CERT-002`), so one `(offset, size)` pair cannot describe every file.
 //!
 //! The result is therefore a partition of the file after the headers into up to
 //! three regions: before the certificate table, the table itself, and after it.

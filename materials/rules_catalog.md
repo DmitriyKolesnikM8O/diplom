@@ -150,7 +150,7 @@
 | PE-OVL-001 | Overlay присутствует | данные после последней секции (без certificate table) | Info | Sec | high | high* | P1 |
 | PE-OVL-002 | Высокая энтропия overlay | > 7.0 при размере > 1 КиБ | Medium | Sec | medium | med | P1 |
 | PE-OVL-003 | Исполняемый/архивный заголовок | overlay начинается с `MZ`, `PE`, `ELF`, `PK\x03\x04`, `PK\x05\x06`, `PK\x07\x08`, `7z\xBC\xAF\x27\x1C`, `Rar!\x1A\x07` | High | Sec | high | low | P1 |
-| PE-OVL-004 | Конфликт с сертификатом | overlay пересекает certificate table или сертификат вне файла | Medium | S Sec | high | low | P1 |
+| PE-OVL-004 | ~~Конфликт с сертификатом~~ снято | условие покрыто `PE-CERT-001` (таблица за концом файла) и `PE-CERT-004` (пересечение с секцией); дубль удалён | — | — | — | — | — |
 | PE-OVL-005 | Огромный overlay | > 50% файла и > 1 МиБ | Medium | Sec | high | med | P1 |
 | PE-OVL-006 | Вложенный PE в overlay | `MZ`/`PE` по ненулевому смещению в первых 1 МиБ overlay | High | Sec | high | low | P2 |
 

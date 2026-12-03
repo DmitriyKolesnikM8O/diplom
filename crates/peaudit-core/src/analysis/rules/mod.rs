@@ -133,3 +133,142 @@ pub(crate) mod test_support {
         out
     }
 }
+
+/// Cross-module tests: one structural defect, one expected set of findings.
+///
+/// Rules live in separate modules but share one registry, so a condition covered
+/// by two modules would score the same defect twice. These fixtures run the
+/// whole registry and compare the complete set of identifiers, which catches a
+/// duplicate even when both rules use different wording.
+#[cfg(test)]
+mod interactions {
+    use super::{registry, test_support};
+    use crate::pe::cert::{
+        WIN_CERT_REVISION_2_0, WIN_CERT_TYPE_PKCS_SIGNED_DATA, WIN_CERTIFICATE_HEADER_SIZE,
+    };
+    use crate::pe::{coff, optional};
+    use crate::testutil::PeBuilder;
+
+    /// `ImageBase` of a `PeBuilder` image.
+    const IMAGE_BASE: u32 = 0x0040_0000;
+
+    /// File offset of the only section's raw data.
+    const RAW: usize = 0x200;
+
+    /// `AddressOfCallBacks` offset inside `IMAGE_TLS_DIRECTORY32`.
+    const CALLBACKS_FIELD32: usize = 12;
+
+    /// A builder that does not claim an executable image.
+    ///
+    /// The default fixture is a user-mode EXE without imports, which is
+    /// `PE-IMP-004` by design. These tests are about directory layout, so the
+    /// flag is cleared to keep the expected set focused.
+    fn image() -> PeBuilder {
+        let mut builder = PeBuilder::pe32();
+        let offset = builder.coff_offset() + coff::CHARACTERISTICS_OFFSET;
+        assert!(builder.patch_u16(offset, coff::FILE_32BIT_MACHINE));
+        builder
+    }
+
+    /// Runs every registered rule and returns the sorted identifiers that fired.
+    fn run(bytes: &[u8]) -> Vec<&'static str> {
+        let mut ids = Vec::new();
+        for rule in registry::rules() {
+            let findings = test_support::run_bytes(*rule, bytes);
+            ids.extend(findings.as_slice().iter().map(|finding| finding.id));
+        }
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Patches the certificate directory entry (index 4).
+    fn set_certificate(builder: &mut PeBuilder, offset: u32, size: u32) {
+        let entry = builder.directories_offset()
+            + optional::DIRECTORY_SECURITY as usize * optional::DIRECTORY_SIZE;
+        assert!(builder.patch_u32(entry, offset));
+        assert!(builder.patch_u32(entry + 4, size));
+    }
+
+    /// Writes one `WIN_CERTIFICATE` header at `offset`.
+    #[allow(clippy::indexing_slicing)] // the fixture asserts the range first
+    fn write_record(bytes: &mut [u8], offset: usize, length: u32) {
+        let end = offset + WIN_CERTIFICATE_HEADER_SIZE;
+        assert!(end <= bytes.len());
+        bytes[offset..offset + 4].copy_from_slice(&length.to_le_bytes());
+        bytes[offset + 4..offset + 6].copy_from_slice(&WIN_CERT_REVISION_2_0.to_le_bytes());
+        bytes[offset + 6..offset + 8]
+            .copy_from_slice(&WIN_CERT_TYPE_PKCS_SIGNED_DATA.to_le_bytes());
+    }
+
+    /// Returns the image followed by `size` zero bytes.
+    fn with_tail(builder: PeBuilder, size: usize) -> Vec<u8> {
+        let mut bytes = builder.into_bytes();
+        bytes.resize(bytes.len() + size, 0);
+        bytes
+    }
+
+    #[test]
+    fn a_plain_image_is_clean() {
+        assert!(run(image().bytes()).is_empty());
+    }
+
+    #[test]
+    fn a_certificate_past_the_end_is_only_pe_cert_001() {
+        let mut builder = image();
+        set_certificate(&mut builder, 0x1000, 0x20);
+
+        assert_eq!(run(builder.bytes()), ["PE-CERT-001"]);
+    }
+
+    #[test]
+    fn data_after_the_certificate_is_only_pe_cert_002() {
+        // The trailing bytes are an overlay region too, but the judgement about
+        // them belongs to the certificate rules; PE-OVL-001 stays quiet.
+        let mut builder = image();
+        set_certificate(&mut builder, 0x400, 0x10);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x410, 0);
+        write_record(&mut bytes, 0x400, 0x10);
+        bytes.resize(0x420, 0xAA);
+
+        assert_eq!(run(&bytes), ["PE-CERT-002"]);
+    }
+
+    #[test]
+    fn a_certificate_inside_a_section_is_only_pe_cert_004() {
+        let mut builder = image();
+        set_certificate(&mut builder, 0x300, 0x20);
+        let mut bytes = builder.into_bytes();
+        write_record(&mut bytes, 0x300, 0x20);
+
+        assert_eq!(run(&bytes), ["PE-CERT-004"]);
+    }
+
+    #[test]
+    fn a_valid_certificate_at_the_end_is_clean() {
+        let mut builder = image();
+        set_certificate(&mut builder, 0x400, 0x10);
+        let mut bytes = with_tail(builder, 0x10);
+        write_record(&mut bytes, 0x400, 0x10);
+
+        assert!(run(&bytes).is_empty());
+    }
+
+    #[test]
+    fn an_unmapped_callback_array_is_only_pe_tls_002() {
+        // The array cannot be read, so there is no callback to judge and
+        // PE-TLS-004 (unterminated list) must not add a second finding.
+        let mut builder = image();
+        let entry = builder.directories_offset()
+            + optional::DIRECTORY_TLS as usize * optional::DIRECTORY_SIZE;
+        assert!(builder.patch_u32(entry, 0x1000));
+        assert!(builder.patch_u32(entry + 4, 24));
+
+        let mut directory = [0u8; 24];
+        directory[CALLBACKS_FIELD32..CALLBACKS_FIELD32 + 4]
+            .copy_from_slice(&(IMAGE_BASE + 0x9000).to_le_bytes());
+        assert!(builder.patch_bytes(RAW, &directory));
+
+        assert_eq!(run(builder.bytes()), ["PE-TLS-002"]);
+    }
+}

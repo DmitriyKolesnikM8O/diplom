@@ -3,16 +3,21 @@
 //! The overlay is the simplest place to hide a payload: it survives signing,
 //! breaks no header check and is invisible to a parser that stops at the last
 //! section. The region itself is found by [`crate::pe::overlay`]; these rules
-//! describe what is in it and whether it conflicts with the certificate table.
+//! describe what is in it.
 //!
 //! Presence alone is a metric, not a judgement (`PE-OVL-001`, score `0`):
 //! installers, self-extracting archives and signed images legitimately carry
 //! bytes after the image.
+//!
+//! The rules stay inside their own region. A certificate table that runs past
+//! the end of the file, overlaps the image or is followed by appended data is
+//! described by [`super::certificate`] (`PE-CERT-001`..`004`); repeating those
+//! facts here would score one defect twice.
 
 use crate::analysis::finding::{Category, Confidence, Severity};
-use crate::analysis::profile::{SECURITY_ONLY, SPEC_SECURITY};
+use crate::analysis::profile::SECURITY_ONLY;
 use crate::analysis::rule::{AnalysisContext, Findings, Rule, RuleMeta, field};
-use crate::pe::{DataRegion, PE_SIGNATURE, optional};
+use crate::pe::{DataRegion, PE_SIGNATURE};
 
 use super::PE_SPEC;
 
@@ -58,34 +63,20 @@ fn region_bytes<'a>(ctx: &'a AnalysisContext<'_>, region: DataRegion) -> Option<
     ctx.data.get(start..end)
 }
 
-/// Returns the certificate directory, if it is set.
-fn certificate_directory(ctx: &AnalysisContext<'_>) -> Option<(u64, u64)> {
-    let directory = ctx
-        .file
-        .directories
-        .iter()
-        .find(|directory| directory.index == optional::DIRECTORY_SECURITY)?;
-    if directory.virtual_address == 0 || directory.size == 0 {
-        return None;
-    }
-    Some((
-        u64::from(directory.virtual_address),
-        u64::from(directory.size),
-    ))
-}
-
-/// `PE-OVL-001`: the file carries data outside the image.
+/// `PE-OVL-001`: the file carries data after its last section.
 pub struct OverlayPresent;
 
 impl OverlayPresent {
     const META: RuleMeta = RuleMeta {
         id: "PE-OVL-001",
         title: "Overlay присутствует",
-        description: "После последней секции (и вне таблицы сертификатов) лежат данные. \
-                      Загрузчик их не отображает, поэтому они не могут сломать образ и не \
-                      проверяются при разборе заголовков. Само по себе наличие overlay — \
-                      метрика: так выглядят инсталляторы и самораспаковывающиеся архивы; \
-                      значение имеет содержимое, которое проверяют следующие правила.",
+        description: "После последней секции лежат данные вне образа. Если файл подписан, \
+                      область заканчивается там, где начинается таблица сертификатов: байты \
+                      после подписи — отдельный дефект PE-CERT-002. Загрузчик overlay не \
+                      отображает, поэтому он не ломает образ и не проверяется при разборе \
+                      заголовков. Само по себе наличие overlay — метрика: так выглядят \
+                      инсталляторы и самораспаковывающиеся архивы; значение имеет содержимое, \
+                      которое проверяют следующие правила.",
         severity: Severity::Info,
         confidence: Confidence::High,
         category: Category::Overlay,
@@ -102,27 +93,21 @@ impl Rule for OverlayPresent {
     }
 
     fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
-        let overlay = &ctx.derived.overlay;
-        if !overlay.is_present() {
+        let Some(region) = ctx.derived.overlay.leading else {
             return;
-        }
-        let offset = overlay
-            .leading
-            .map(|region| region.offset)
-            .or_else(|| overlay.trailing.map(|region| region.offset))
-            .unwrap_or(0);
+        };
 
         out.push(
             Self::META
                 .finding(format!(
-                    "Данные вне образа: {} байт, первая область с {offset:#x}",
-                    overlay.total_size()
+                    "Данные вне образа: {} байт с {:#x}",
+                    region.size, region.offset
                 ))
                 .with_evidence(
-                    field("metrics.overlay")
-                        .at(offset)
+                    field("metrics.overlay.leading")
+                        .at(region.offset)
                         .expected("данных вне образа нет")
-                        .actual(format!("{} байт", overlay.total_size())),
+                        .actual(format!("{} байт", region.size)),
                 ),
         );
     }
@@ -242,85 +227,6 @@ impl Rule for OverlaySignature {
                                     .map(|byte| format!("{byte:02X}"))
                                     .collect::<Vec<_>>()
                                     .join(" ")
-                            )),
-                    ),
-            );
-        }
-    }
-}
-
-/// `PE-OVL-004`: the overlay and the certificate table contradict each other.
-pub struct CertificateConflict;
-
-impl CertificateConflict {
-    const META: RuleMeta = RuleMeta {
-        id: "PE-OVL-004",
-        title: "Конфликт overlay с таблицей сертификатов",
-        description: "Таблица сертификатов выходит за конец файла или пересекается с данными \
-                      вне образа. Спецификация требует, чтобы она лежала после секций и \
-                      входила в файл целиком: подпись, которая обрезана или наложена на \
-                      overlay, не проверяется, а данные под ней можно подменить, не меняя \
-                      оглавление подписи.",
-        severity: Severity::Medium,
-        confidence: Confidence::High,
-        category: Category::Overlay,
-        family: "overlay-certificate",
-        profiles: SPEC_SECURITY,
-        references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
-    };
-}
-
-impl Rule for CertificateConflict {
-    fn meta(&self) -> &'static RuleMeta {
-        &Self::META
-    }
-
-    fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
-        let Some((offset, size)) = certificate_directory(ctx) else {
-            return;
-        };
-        let end = offset.saturating_add(size);
-        let file_size = ctx.data.len() as u64;
-
-        if end > file_size {
-            out.push(
-                Self::META
-                    .finding(format!(
-                        "Таблица сертификатов {offset:#x}..{end:#x} выходит за файл {file_size:#x}"
-                    ))
-                    .with_evidence(
-                        field("directories[certificate].virtualAddress")
-                            .expected(format!("offset + size <= {file_size:#x}"))
-                            .actual(format!("{offset:#x} + {size:#x} = {end:#x}")),
-                    ),
-            );
-            return;
-        }
-
-        for (label, region) in regions(ctx) {
-            let Some(region) = region else {
-                continue;
-            };
-            if offset >= region.end() || region.offset >= end {
-                continue;
-            }
-            out.push(
-                Self::META
-                    .finding(format!(
-                        "Таблица сертификатов {offset:#x}..{end:#x} пересекает overlay ({label}) \
-                         {:#x}..{:#x}",
-                        region.offset,
-                        region.end()
-                    ))
-                    .with_evidence(
-                        field("directories[certificate].size")
-                            .at(region.offset)
-                            .expected("сертификат вне данных overlay")
-                            .actual(format!(
-                                "certificate {offset:#x}..{end:#x}, overlay {:#x}..{:#x}",
-                                region.offset,
-                                region.end()
                             )),
                     ),
             );
@@ -498,13 +404,11 @@ fn has_pe_header(mz: &[u8]) -> bool {
 static PRESENT: OverlayPresent = OverlayPresent;
 static ENTROPY: OverlayEntropy = OverlayEntropy;
 static SIGNATURE: OverlaySignature = OverlaySignature;
-static CERTIFICATE: CertificateConflict = CertificateConflict;
 static HUGE: HugeOverlay = HugeOverlay;
 static NESTED: NestedImage = NestedImage;
 
 /// Every overlay rule, in registry order.
-pub(crate) static RULES: &[&dyn Rule] =
-    &[&PRESENT, &ENTROPY, &SIGNATURE, &CERTIFICATE, &HUGE, &NESTED];
+pub(crate) static RULES: &[&dyn Rule] = &[&PRESENT, &ENTROPY, &SIGNATURE, &HUGE, &NESTED];
 
 #[cfg(test)]
 mod tests {
@@ -579,34 +483,25 @@ mod tests {
     }
 
     #[test]
-    fn a_certificate_past_the_end_is_pe_ovl_004() {
-        let mut builder = PeBuilder::pe32();
-        set_certificate(&mut builder, 0x400, 0x1000);
-        let ids = run_all(builder.bytes());
-        assert!(ids.contains(&"PE-OVL-004"), "{ids:?}");
-    }
-
-    #[test]
-    fn a_certificate_overlapping_the_overlay_is_pe_ovl_004() {
-        // The certificate starts inside the image and ends inside the overlay,
-        // so the overlay partition cannot subtract it.
-        let mut builder = PeBuilder::pe32();
-        set_certificate(&mut builder, 0x300, 0x200);
-        let mut bytes = builder.into_bytes();
-        bytes.resize(0x600, 0xCC);
-
-        let ids = run_all(&bytes);
-        assert!(ids.contains(&"PE-OVL-004"), "{ids:?}");
-    }
-
-    #[test]
-    fn a_certificate_at_the_end_is_not_pe_ovl_004() {
+    fn a_certificate_at_the_end_is_not_overlay() {
         let mut builder = PeBuilder::pe32();
         set_certificate(&mut builder, 0x400, 0x100);
         let mut bytes = builder.into_bytes();
         bytes.resize(0x500, 0xCC);
 
-        assert!(!run_all(&bytes).contains(&"PE-OVL-004"));
+        assert!(run_all(&bytes).is_empty());
+    }
+
+    #[test]
+    fn data_after_the_certificate_is_not_pe_ovl_001() {
+        // Bytes appended after the signature belong to PE-CERT-002; the overlay
+        // rule only describes the gap between the sections and the table.
+        let mut builder = PeBuilder::pe32();
+        set_certificate(&mut builder, 0x400, 0x100);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x600, 0xCC);
+
+        assert!(!run_all(&bytes).contains(&"PE-OVL-001"));
     }
 
     #[test]
