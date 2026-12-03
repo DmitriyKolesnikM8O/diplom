@@ -4,7 +4,7 @@
 > Источник — `RuleMeta` каждого правила в `crates/peaudit-core/src/analysis/rules/`.
 > Каталог-бэклог (что ещё планируется) — `materials/rules_catalog.md`.
 
-Всего правил: 46.
+Всего правил: 53.
 
 | ID | Severity | Confidence | Profiles | Правило |
 |---|---|---|---|---|
@@ -37,12 +37,19 @@
 | `PE-TLS-002` | high | high | spec, loader, security | TLS вне образа |
 | `PE-TLS-003` | medium | medium | security | Callback в неисполняемой памяти |
 | `PE-TLS-004` | high | high | spec, loader, security | Массив callbacks без терминатора |
+| `PE-DBG-001` | medium | high | spec, loader, security | Debug directory вне образа |
+| `PE-DBG-002` | info | low | security | Аномальный PDB-путь |
+| `PE-CERT-001` | high | high | spec, loader, security | Certificate table невалиден |
+| `PE-CERT-002` | medium | medium | security | Данные после подписи |
+| `PE-CERT-003` | medium | high | spec, loader, security | Директория без подписи |
+| `PE-CERT-004` | medium | high | spec, loader, security | Certificate table пересекается с секцией |
 | `PE-RICH-001` | medium | high | security | Невалидный ключ Rich |
 | `PE-RICH-002` | medium | high | security | Зануление Rich-заголовка |
 | `PE-RICH-004` | low | medium | security | Несогласованные build ID |
 | `PE-RICH-005` | high | high | spec, loader, security | Rich-блок перекрывает PE-заголовок |
 | `PE-RICH-006` | low | high | security | Абсурдное число записей Rich |
 | `PE-RICH-007` | low | medium | security | Разрыв между Rich и PE-заголовком |
+| `PE-RICH-003` | info | low | security | Rich отсутствует у MSVC-образа |
 | `PE-OVL-001` | info | high | security | Overlay присутствует |
 | `PE-OVL-002` | medium | medium | security | Высокая энтропия overlay |
 | `PE-OVL-003` | high | high | security | Исполняемый или архивный заголовок в overlay |
@@ -345,6 +352,66 @@ Payload ресурса больше 4 КиБ имеет энтропию выш�
 
 Массив адресов TLS callbacks должен заканчиваться нулевым адресом. Без него загрузчик читает следующие байты как продолжение массива: это либо ошибка компоновки, либо способ заставить анализатор и загрузчик увидеть разное число функций инициализации. Разбор останавливает конец файла или safety-лимит, поэтому истинная длина массива может быть больше прочитанной.
 
+## PE-DBG-001 — Debug directory вне образа
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** debug
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Каталог отладочной информации объявлен, но его RVA не отображается в файл, размер не кратен 28 байтам, запись ссылается на неотображаемый адрес, а payload выходит за конец файла. Загрузчик этот каталог не читает, поэтому нарушение не мешает запуску, но отладчик и сервер символов пойдут по указателям, которых в файле нет.
+
+## PE-DBG-002 — Аномальный PDB-путь
+
+- **Severity:** info
+- **Confidence:** low
+- **Category:** debug
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+CodeView-запись содержит абсолютный путь к PDB на машине сборки или путь без завершающего NUL в пределах записи. Формат путь не ограничивает, поэтому это заметка с нулевым весом: абсолютный путь выдаёт окружение сборки, а обрезанный может скрывать настоящий адрес от инструментов, которые читают его иначе.
+
+## PE-CERT-001 — Certificate table невалиден
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** certificate
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Таблица сертификатов объявлена за концом файла, её размер не кратен 8 байтам, запись WIN_CERTIFICATE короче заголовка, выходит за таблицу или её payload не помещается в файл. Проверяющая подпись программа и структурный анализатор читают такую таблицу по-разному: одна часть записей для них просто не существует.
+
+## PE-CERT-002 — Данные после подписи
+
+- **Severity:** medium
+- **Confidence:** medium
+- **Category:** certificate
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+После таблицы сертификатов в файле лежат ещё данные. Authenticode подписывает образ и таблицу, но не хвост за ней, поэтому такой хвост не проверяется при проверке подписи и не отображается загрузчиком. Это место, где может лежать вторая полезная нагрузка.
+
+## PE-CERT-003 — Директория без подписи
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** certificate
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Directory entry 4 объявляет ненулевой Size, но её VirtualAddress равен нулю. Для этого каталога VirtualAddress — файловое смещение, поэтому нулевое значение означает «таблицы нет»; размер без смещения описывает подпись, которой в файле не лежит. Инструменты, читающие только Size, могут считать образ подписанным.
+
+## PE-CERT-004 — Certificate table пересекается с секцией
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** certificate
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Диапазон таблицы сертификатов пересекается с raw-данными секции. Таблица должна лежать после образа: если она начинается внутри секции, то либо секция, либо подпись описаны не там, где лежат, и один из потребителей прочитает чужие байты. Правило сравнивает только объявленные диапазоны и не разбирает содержимое.
+
 ## PE-RICH-001 — Невалидный ключ Rich
 
 - **Severity:** medium
@@ -404,6 +471,16 @@ Payload ресурса больше 4 КиБ имеет энтропию выш�
 - **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
 
 Между концом Rich-блока и PE-сигнатурой лежат ненулевые байты. Линкер дополняет этот промежуток нулями; данные в нём не отображаются и не проверяются, поэтому туда удобно дописать строку, второй заголовок или полезную нагрузку.
+
+## PE-RICH-003 — Rich отсутствует у MSVC-образа
+
+- **Severity:** info
+- **Confidence:** low
+- **Category:** rich
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+CodeView-запись с путём к PDB означает, что образ собран совместимым с Microsoft тулчейном: линкер оставил отладочную информацию. Такой линкер по умолчанию пишет и Rich-заголовок, поэтому его отсутствие при наличии PDB — повод посмотреть на файл внимательнее: блок могли вычистить, чтобы скрыть версию тулчейна. Это заметка с нулевым весом, а не вердикт: PDB можно оставить, а Rich удалить и штатной утилитой.
 
 ## PE-OVL-001 — Overlay присутствует
 

@@ -135,13 +135,28 @@ fn describe(file: &PeFile) -> String {
 /// - `PE-TLS-001`: 11 system images declare TLS callbacks. Presence alone is an
 ///   `Info` note with zero weight: Windows uses the mechanism for runtime
 ///   initialisation, and the same mechanism is popular in anti-debugging.
+/// - `PE-DBG-002`: 21 system images embed an absolute PDB path such as
+///   `c:\constructicon\builds\...` or `D:\a\_work\1\s\...`. That is how a build
+///   agent lays out its output, not a defect; the rule is an `Info` note with
+///   zero weight that only records where the image was built.
+/// - `PE-RICH-003`: 5 images (`AuthFWSnapin.dll`, `fhuxapi.dll`,
+///   `Microsoft.Windows.Storage.Core.dll`, `TsWpfWrp.exe`,
+///   `Windows.Help.Runtime.dll`) carry a CodeView PDB but no Rich header. The
+///   Rich header is a linker fingerprint, not a loader requirement, and an image
+///   may legitimately be relinked or stripped; the rule is a zero-weight note.
 ///
 /// Any other structural finding on a system image is treated as a false
 /// positive until proven otherwise.
 fn is_expected_structural(id: &str) -> bool {
     matches!(
         id,
-        "PE-OPT-008" | "PE-RICH-001" | "PE-IMP-005" | "PE-RES-002" | "PE-TLS-001"
+        "PE-OPT-008"
+            | "PE-RICH-001"
+            | "PE-RICH-003"
+            | "PE-IMP-005"
+            | "PE-RES-002"
+            | "PE-TLS-001"
+            | "PE-DBG-002"
     ) || id.starts_with("PE-OVL-")
 }
 

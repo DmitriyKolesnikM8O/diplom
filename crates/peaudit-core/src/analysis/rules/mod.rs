@@ -1,9 +1,9 @@
 //! The rules that ship with `peaudit`.
 //!
 //! Each module covers one structure: COFF header, optional header, section
-//! table, import and export directories, resource tree, TLS directory, Rich
-//! header, overlay and byte-distribution measurements. Rules are
-//! independent functions over
+//! table, import and export directories, resource tree, TLS and debug
+//! directories, attribute certificate table, Rich header, overlay and
+//! byte-distribution measurements. Rules are independent functions over
 //! [`crate::analysis::rule::AnalysisContext`] and never read each other's
 //! output.
 //!
@@ -12,7 +12,9 @@
 //! unknown magic, more than sixteen data directories — are therefore not
 //! implemented as rules, even though `materials/rules_catalog.md` lists them.
 
+pub mod certificate;
 pub mod coff;
+pub mod debug;
 pub mod entropy;
 pub mod exports;
 pub mod imports;

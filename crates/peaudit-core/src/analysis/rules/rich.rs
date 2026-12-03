@@ -407,12 +407,80 @@ impl Rule for TrailingGap {
     }
 }
 
+/// `PE-RICH-003`: the image has a CodeView PDB but no Rich header.
+pub struct RichMissing;
+
+impl RichMissing {
+    const META: RuleMeta = RuleMeta {
+        id: "PE-RICH-003",
+        title: "Rich отсутствует у MSVC-образа",
+        description: "CodeView-запись с путём к PDB означает, что образ собран совместимым \
+                      с Microsoft тулчейном: линкер оставил отладочную информацию. Такой \
+                      линкер по умолчанию пишет и Rich-заголовок, поэтому его отсутствие при \
+                      наличии PDB — повод посмотреть на файл внимательнее: блок могли \
+                      вычистить, чтобы скрыть версию тулчейна. Это заметка с нулевым весом, \
+                      а не вердикт: PDB можно оставить, а Rich удалить и штатной утилитой.",
+        severity: Severity::Info,
+        confidence: Confidence::Low,
+        category: Category::Rich,
+        family: "rich-conformance",
+        profiles: SECURITY_ONLY,
+        references: &[PE_SPEC, "materials/rules_catalog.md"],
+        since: "0.1.0",
+    };
+}
+
+impl Rule for RichMissing {
+    fn meta(&self) -> &'static RuleMeta {
+        &Self::META
+    }
+
+    fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
+        if ctx.file.rich.is_some() {
+            return;
+        }
+        let Some(codeview) = ctx.file.debug.first_codeview() else {
+            return;
+        };
+        let Some(path) = codeview.pdb_path(ctx.data) else {
+            return;
+        };
+
+        out.push(
+            Self::META
+                .finding(format!(
+                    "Rich-заголовок отсутствует, но есть CodeView PDB: {}",
+                    display_pdb_path(path)
+                ))
+                .with_evidence(
+                    field("rich")
+                        .expected("Rich-блок у образа с CodeView-записью")
+                        .actual("блока нет"),
+                ),
+        );
+    }
+}
+
+/// Number of PDB path characters shown in a finding before it is elided.
+const MAX_PATH_DISPLAY: usize = 120;
+
+/// Renders a PDB path for a message without letting a hostile length through.
+fn display_pdb_path(path: &[u8]) -> String {
+    let text = String::from_utf8_lossy(path);
+    let mut out: String = text.chars().take(MAX_PATH_DISPLAY).collect();
+    if text.chars().count() > MAX_PATH_DISPLAY {
+        out.push('…');
+    }
+    out
+}
+
 static CHECKSUM: ChecksumMismatch = ChecksumMismatch;
 static ZEROED: ZeroedHeader = ZeroedHeader;
 static BUILD_IDS: BuildIds = BuildIds;
 static OVERLAP: HeaderOverlap = HeaderOverlap;
 static ENTRY_COUNT: EntryCount = EntryCount;
 static TRAILING_GAP: TrailingGap = TrailingGap;
+static MISSING: RichMissing = RichMissing;
 
 /// Every Rich rule, in registry order.
 pub(crate) static RULES: &[&dyn Rule] = &[
@@ -422,14 +490,57 @@ pub(crate) static RULES: &[&dyn Rule] = &[
     &OVERLAP,
     &ENTRY_COUNT,
     &TRAILING_GAP,
+    &MISSING,
 ];
 
 #[cfg(test)]
 mod tests {
     use super::RULES;
     use crate::analysis::rules::test_support;
-    use crate::pe::dos;
+    use crate::pe::debug::{CODEVIEW_RSDS, DEBUG_DIRECTORY_SIZE, RSDS_HEADER_SIZE};
+    use crate::pe::{dos, optional};
     use crate::testutil::PeBuilder;
+
+    /// File offset of the only section's raw data in the fixture.
+    const RAW: usize = 0x200;
+
+    /// Patches the debug directory entry (index 6).
+    fn set_debug_directory(builder: &mut PeBuilder, rva: u32, size: u32) {
+        let entry = builder.directories_offset()
+            + optional::DIRECTORY_DEBUG as usize * optional::DIRECTORY_SIZE;
+        assert!(builder.patch_u32(entry, rva));
+        assert!(builder.patch_u32(entry + 4, size));
+    }
+
+    /// Writes one 28-byte debug record that points at a CodeView payload.
+    fn write_debug_entry(builder: &mut PeBuilder, offset: usize, size_of_data: u32) {
+        let mut bytes = [0u8; DEBUG_DIRECTORY_SIZE];
+        bytes[12..16].copy_from_slice(&2u32.to_le_bytes()); // IMAGE_DEBUG_TYPE_CODEVIEW
+        bytes[16..20].copy_from_slice(&size_of_data.to_le_bytes());
+        bytes[20..24].copy_from_slice(&0x1040u32.to_le_bytes());
+        bytes[24..28].copy_from_slice(&((RAW + 0x40) as u32).to_le_bytes());
+        assert!(builder.patch_bytes(offset, &bytes));
+    }
+
+    /// Writes an `RSDS` CodeView record at `offset`.
+    fn write_rsds(builder: &mut PeBuilder, offset: usize, path: &str) {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&CODEVIEW_RSDS);
+        bytes.extend_from_slice(&[7u8; 16]);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+        assert!(builder.patch_bytes(offset, &bytes));
+    }
+
+    /// Adds a CodeView record with `path` to a fixture.
+    fn with_codeview(mut builder: PeBuilder, path: &str) -> PeBuilder {
+        let size = u32::try_from(RSDS_HEADER_SIZE + path.len() + 1).unwrap_or(u32::MAX);
+        set_debug_directory(&mut builder, 0x1000, DEBUG_DIRECTORY_SIZE as u32);
+        write_debug_entry(&mut builder, RAW, size);
+        write_rsds(&mut builder, RAW + 0x40, path);
+        builder
+    }
 
     /// Runs every Rich rule over `bytes` and returns the identifiers that fired.
     fn run_all(bytes: &[u8]) -> Vec<&'static str> {
@@ -518,5 +629,20 @@ mod tests {
         }
 
         assert_eq!(run_all(&bytes), ["PE-RICH-007"]);
+    }
+
+    #[test]
+    fn a_codeview_without_rich_is_pe_rich_003() {
+        let builder = with_codeview(PeBuilder::pe32(), "build\\app.pdb");
+        assert_eq!(run_all(builder.bytes()), ["PE-RICH-003"]);
+    }
+
+    #[test]
+    fn a_codeview_next_to_a_rich_header_is_clean() {
+        let builder = with_codeview(
+            PeBuilder::pe32().with_rich(&valid_entries()),
+            "build\\app.pdb",
+        );
+        assert!(run_all(builder.bytes()).is_empty());
     }
 }
