@@ -17,29 +17,16 @@ use crate::analysis::profile::{SECURITY_ONLY, SPEC_LOADER_SECURITY};
 use crate::analysis::rule::{AnalysisContext, Findings, Rule, RuleMeta, field};
 use crate::pe::{CodeView, optional};
 
-use super::PE_SPEC;
+use super::{PE_SPEC, display_path};
 
 /// Maximum number of anomalies one rule reports.
 const MAX_REPORTED: usize = 8;
-
-/// Number of path characters shown in a finding before it is elided.
-const MAX_PATH_DISPLAY: usize = 120;
 
 /// File offset of the debug directory entry (index 6).
 fn directory_entry_offset(ctx: &AnalysisContext<'_>) -> Option<u64> {
     ctx.file.offsets.directories.map(|base| {
         base as u64 + u64::from(optional::DIRECTORY_DEBUG) * optional::DIRECTORY_SIZE as u64
     })
-}
-
-/// Renders a PDB path for a message without letting a hostile length through.
-fn display_path(path: &[u8]) -> String {
-    let text = String::from_utf8_lossy(path);
-    let mut out: String = text.chars().take(MAX_PATH_DISPLAY).collect();
-    if text.chars().count() > MAX_PATH_DISPLAY {
-        out.push('…');
-    }
-    out
 }
 
 /// Returns `true` for a drive-letter or UNC path.
@@ -350,12 +337,7 @@ mod tests {
 
     /// Runs every debug rule and returns the identifiers that fired.
     fn run_all(bytes: &[u8]) -> Vec<&'static str> {
-        let mut ids = Vec::new();
-        for rule in RULES {
-            let findings = test_support::run_bytes(*rule, bytes);
-            ids.extend(findings.as_slice().iter().map(|finding| finding.id));
-        }
-        ids
+        test_support::run_all(RULES, bytes)
     }
 
     #[test]

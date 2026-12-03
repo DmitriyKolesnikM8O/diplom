@@ -419,12 +419,7 @@ mod tests {
 
     /// Runs every overlay rule over `bytes` and returns the identifiers that fired.
     fn run_all(bytes: &[u8]) -> Vec<&'static str> {
-        let mut ids = Vec::new();
-        for rule in RULES {
-            let findings = test_support::run_bytes(*rule, bytes);
-            ids.extend(findings.as_slice().iter().map(|finding| finding.id));
-        }
-        ids
+        test_support::run_all(RULES, bytes)
     }
 
     /// Writes the certificate directory entry.

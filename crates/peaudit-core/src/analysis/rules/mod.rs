@@ -31,6 +31,23 @@ use crate::pe::SectionHeader;
 /// The normative description of the PE format.
 pub const PE_SPEC: &str = "https://learn.microsoft.com/windows/win32/debug/pe-format";
 
+/// Number of path characters shown in a finding before it is elided.
+const MAX_PATH_DISPLAY: usize = 120;
+
+/// Renders a file path for a message without letting a hostile length through.
+///
+/// The path is read from the file, so a malformed or enormous string must not
+/// reach the message verbatim. Invalid UTF-8 is replaced rather than rejected:
+/// the point is to show the bytes, not to validate the encoding.
+pub(crate) fn display_path(path: &[u8]) -> String {
+    let text = String::from_utf8_lossy(path);
+    let mut out: String = text.chars().take(MAX_PATH_DISPLAY).collect();
+    if text.chars().count() > MAX_PATH_DISPLAY {
+        out.push('…');
+    }
+    out
+}
+
 /// Returns the virtual span a section occupies once mapped.
 ///
 /// The loader maps `max(VirtualSize, SizeOfRawData)` bytes, so an RVA in the
@@ -119,6 +136,17 @@ pub(crate) mod test_support {
         run_bytes(rule, builder.bytes())
     }
 
+    /// Runs several rules over the same bytes and returns the identifiers that
+    /// fired, in registry order.
+    pub fn run_all(rules: &[&dyn Rule], bytes: &[u8]) -> Vec<&'static str> {
+        let mut ids = Vec::new();
+        for rule in rules {
+            let findings = run_bytes(*rule, bytes);
+            ids.extend(findings.as_slice().iter().map(|finding| finding.id));
+        }
+        ids
+    }
+
     /// Runs one rule over raw bytes.
     pub fn run_bytes(rule: &dyn Rule, bytes: &[u8]) -> Findings {
         let file = PeFile::parse(bytes, &Limits::default());
@@ -172,11 +200,7 @@ mod interactions {
 
     /// Runs every registered rule and returns the sorted identifiers that fired.
     fn run(bytes: &[u8]) -> Vec<&'static str> {
-        let mut ids = Vec::new();
-        for rule in registry::rules() {
-            let findings = test_support::run_bytes(*rule, bytes);
-            ids.extend(findings.as_slice().iter().map(|finding| finding.id));
-        }
+        let mut ids = test_support::run_all(registry::rules(), bytes);
         ids.sort_unstable();
         ids
     }

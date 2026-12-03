@@ -13,7 +13,7 @@ use crate::analysis::finding::{Category, Confidence, Severity};
 use crate::analysis::profile::{SECURITY_ONLY, SPEC_LOADER_SECURITY};
 use crate::analysis::rule::{AnalysisContext, Findings, Rule, RuleMeta, field};
 
-use super::PE_SPEC;
+use super::{PE_SPEC, display_path};
 
 /// Number of entries above which the block is considered implausible.
 const MAX_PLAUSIBLE_ENTRIES: usize = 10_000;
@@ -450,7 +450,7 @@ impl Rule for RichMissing {
             Self::META
                 .finding(format!(
                     "Rich-заголовок отсутствует, но есть CodeView PDB: {}",
-                    display_pdb_path(path)
+                    display_path(path)
                 ))
                 .with_evidence(
                     field("rich")
@@ -459,19 +459,6 @@ impl Rule for RichMissing {
                 ),
         );
     }
-}
-
-/// Number of PDB path characters shown in a finding before it is elided.
-const MAX_PATH_DISPLAY: usize = 120;
-
-/// Renders a PDB path for a message without letting a hostile length through.
-fn display_pdb_path(path: &[u8]) -> String {
-    let text = String::from_utf8_lossy(path);
-    let mut out: String = text.chars().take(MAX_PATH_DISPLAY).collect();
-    if text.chars().count() > MAX_PATH_DISPLAY {
-        out.push('…');
-    }
-    out
 }
 
 static CHECKSUM: ChecksumMismatch = ChecksumMismatch;
@@ -544,12 +531,7 @@ mod tests {
 
     /// Runs every Rich rule over `bytes` and returns the identifiers that fired.
     fn run_all(bytes: &[u8]) -> Vec<&'static str> {
-        let mut ids = Vec::new();
-        for rule in RULES {
-            let findings = test_support::run_bytes(*rule, bytes);
-            ids.extend(findings.as_slice().iter().map(|finding| finding.id));
-        }
-        ids
+        test_support::run_all(RULES, bytes)
     }
 
     fn valid_entries() -> [(u32, u32); 2] {
