@@ -52,6 +52,16 @@ pub struct Limits {
     pub max_string_len: usize,
     /// Maximum number of thunks per import descriptor. Default: 65536.
     pub max_thunks_per_import: usize,
+    /// Maximum number of thunks read for the whole import directory. Default:
+    /// 1 048 576.
+    ///
+    /// [`Limits::max_thunks_per_import`] bounds one array and the shared budget
+    /// in the import parser bounds the directory by the file size, but neither
+    /// is absolute: a 512 MiB file may hold 134 million four-byte entries, and
+    /// the model keeps roughly 40 bytes per thunk. This cap keeps that model
+    /// proportional to what an analyzer can display instead of to the largest
+    /// file the parser accepts.
+    pub max_total_thunks: usize,
     /// Maximum number of TLS callbacks per directory. Default: 65536.
     pub max_tls_callbacks: usize,
     /// Maximum number of debug directory entries. Default: 65536.
@@ -73,6 +83,7 @@ impl Default for Limits {
             max_resource_depth: 32,
             max_string_len: 4096,
             max_thunks_per_import: 65536,
+            max_total_thunks: 1_048_576,
             max_tls_callbacks: 65536,
             max_debug_entries: 65536,
             max_certificates: 65536,
@@ -227,6 +238,7 @@ mod tests {
         assert_eq!(limits.max_resource_depth, 32);
         assert_eq!(limits.max_string_len, 4096);
         assert_eq!(limits.max_thunks_per_import, 65536);
+        assert_eq!(limits.max_total_thunks, 1_048_576);
         assert_eq!(limits.max_tls_callbacks, 65536);
         assert_eq!(limits.max_debug_entries, 65536);
         assert_eq!(limits.max_certificates, 65536);

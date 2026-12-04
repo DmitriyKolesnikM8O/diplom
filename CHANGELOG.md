@@ -15,6 +15,9 @@
 
 ### Added
 
+- `PE-SEC-003`: `SizeOfRawData` не кратен `FileAlignment` — загрузчик читает блок целиком, а парсер, доверяющий размеру, останавливается раньше; хвост блока остаётся невидимым (Corkami `hiddenappdata1/2`).
+- `PE-SEC-019`: ненулевые байты между raw-диапазонами секций — `overlay` описывает только края файла, а щель между секциями не входит ни в один диапазон (Corkami `hiddenappdata1`).
+- `Limits::max_total_thunks` (1 048 576): абсолютный потолок thunk'ов на всю таблицу импорта, а не только бюджет `data.len()/4|8`, который на предельном файле в 512 МиБ допускал модель в гигабайты.
 - Каркас workspace: `peaudit-core`, `peaudit-cli`, `peaudit-ffi`, `xtask`.
 - Линты (`unsafe_code`, `unwrap_used`, `expect_used`, `panic`) и `cargo xtask ci`.
 - CI на GitHub Actions: Ubuntu + Windows, fmt/clippy/test/doc/release build.

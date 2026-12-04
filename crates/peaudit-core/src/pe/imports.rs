@@ -216,7 +216,7 @@ pub(crate) fn parse(data: &[u8], file: &PeFile, limits: &Limits) -> (ImportTable
     table.directory_offset = Some(start);
 
     let width = thunk_width(file);
-    let mut budget = ThunkBudget::new(data.len(), width);
+    let mut budget = ThunkBudget::new(data.len(), width, limits.max_total_thunks);
     let mut offset = start;
     for index in 0..limits.max_imports {
         let Some(raw) = slice_at(data, offset, IMPORT_DESCRIPTOR_SIZE) else {
@@ -336,6 +336,11 @@ fn parse_thunks(
 /// otherwise multiply the model (and its memory) by the descriptor count. The
 /// shared budget keeps the table proportional to the file, and the first
 /// descriptor that exceeds it ends the reading with a single diagnostic.
+///
+/// The file-size bound alone is not enough: the parser accepts files up to
+/// [`Limits::max_file_size`](crate::limits::Limits::max_file_size), so a valid
+/// but enormous file could still ask for a model larger than memory.
+/// `max_total_thunks` is the absolute ceiling.
 struct ThunkBudget {
     /// Entries that may still be read.
     remaining: usize,
@@ -346,8 +351,9 @@ struct ThunkBudget {
 }
 
 impl ThunkBudget {
-    fn new(data_len: usize, width: usize) -> Self {
-        let total = (data_len / width.max(1)).max(1);
+    fn new(data_len: usize, width: usize, cap: usize) -> Self {
+        let by_file = data_len / width.max(1);
+        let total = by_file.clamp(1, cap.max(1));
         Self {
             remaining: total,
             total,
@@ -880,6 +886,38 @@ mod tests {
             .filter(|diagnostic| diagnostic.code() == crate::codes::LIMIT_EXCEEDED)
             .count();
         assert_eq!(limits, 1, "{:?}", file.diagnostics);
+    }
+
+    #[test]
+    fn the_total_thunk_cap_overrides_the_file_size_budget() {
+        let mut builder = PeBuilder::pe32();
+        set_import_directory(&mut builder, 0x1000, 40);
+        write_descriptor(&mut builder, RAW, 0x10C0, 0x1050, 0x10C0);
+        // A long array with no terminator and no zero entry. The file-derived
+        // budget would allow hundreds of entries; the absolute cap is three.
+        for index in 0..8 {
+            assert!(builder.patch_bytes(RAW + 0xC0 + index * 4, &0x5000u32.to_le_bytes()));
+        }
+        assert!(builder.patch_bytes(RAW + 0x50, b"kernel32.dll\0"));
+
+        let limits = Limits {
+            max_total_thunks: 3,
+            ..Limits::default()
+        };
+        let bytes = builder.into_bytes();
+        let file = PeFile::parse(&bytes, &limits);
+
+        let thunks = &file.imports.descriptors[0].thunks;
+        assert_eq!(thunks.thunks.len(), 3);
+        assert!(thunks.truncated);
+        assert!(!thunks.terminated);
+
+        let diagnostics = file
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code() == crate::codes::LIMIT_EXCEEDED)
+            .count();
+        assert_eq!(diagnostics, 1, "{:?}", file.diagnostics);
     }
 
     /// Overwrites only the `OriginalFirstThunk` and `FirstThunk` fields.

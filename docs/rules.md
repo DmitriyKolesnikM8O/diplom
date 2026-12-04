@@ -4,7 +4,7 @@
 > Источник — `RuleMeta` каждого правила в `crates/peaudit-core/src/analysis/rules/`.
 > Каталог-бэклог (что ещё планируется) — `materials/rules_catalog.md`.
 
-Всего правил: 52.
+Всего правил: 54.
 
 | ID | Severity | Confidence | Profiles | Правило |
 |---|---|---|---|---|
@@ -19,10 +19,12 @@
 | `PE-OPT-013` | critical | high | spec, loader, security | Заголовки больше файла |
 | `PE-SEC-001` | critical | high | spec, loader, security | Сырые данные секции вне файла |
 | `PE-SEC-002` | medium | high | spec, security | VirtualSize = 0 при наличии данных |
+| `PE-SEC-003` | medium | high | spec, security | SizeOfRawData не кратен FileAlignment |
 | `PE-SEC-005` | high | high | spec, loader, security | Пересечение секций в памяти |
 | `PE-SEC-007` | high | high | security | Секция одновременно записываемая и исполняемая |
 | `PE-SEC-012` | high | high | spec, loader, security | Сырые данные секции внутри заголовков |
 | `PE-SEC-013` | medium | high | spec, security | Хвостовые пустые секции |
+| `PE-SEC-019` | high | high | security | Данные между секциями вне отображения |
 | `PE-EXP-001` | high | high | spec, loader, security | Директория экспортов вне образа |
 | `PE-EXP-002` | medium | high | spec, security | Forwarded export вне образа |
 | `PE-EXP-003` | medium | high | spec, security | Несогласованные массивы экспорта |
@@ -171,6 +173,16 @@ PointerToRawData + SizeOfRawData выходит за конец файла. За
 
 VirtualSize задаёт размер секции в памяти. Если он равен нулю, а SizeOfRawData больше нуля, загрузчик использует SizeOfRawData, а парсер, доверяющий VirtualSize, решит, что секция пуста. Разные ответы на вопрос «что отображено» — основа parser differential.
 
+## PE-SEC-003 — SizeOfRawData не кратен FileAlignment
+
+- **Severity:** medium
+- **Confidence:** high
+- **Category:** section
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Размер сырых данных секции не кратен FileAlignment. Загрузчик читает данные блоками выравнивания, а инструмент, доверяющий SizeOfRawData, остановится на объявленном байте. Хвост блока при этом остаётся в файле и не попадает в отчёт: так дописывают данные, не меняя конец секции.
+
 ## PE-SEC-005 — Пересечение секций в памяти
 
 - **Severity:** high
@@ -210,6 +222,16 @@ PointerToRawData меньше SizeOfHeaders: объявленные данные
 - **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
 
 В конце таблицы объявлены секции с нулевыми VirtualSize и SizeOfRawData. Они ничего не отображают, но входят в NumberOfSections: инструменты, читающие таблицу целиком, и инструменты, останавливающиеся на первой пустой секции, увидят разное число секций. Это классический приём расхождения парсеров.
+
+## PE-SEC-019 — Данные между секциями вне отображения
+
+- **Severity:** high
+- **Confidence:** high
+- **Category:** section
+- **Since:** 0.1.0
+- **References:** https://learn.microsoft.com/windows/win32/debug/pe-format, materials/rules_catalog.md
+
+Между сырыми диапазонами двух секций лежат ненулевые байты, которые не принадлежат ни одной секции и не являются overlay. Загрузчик их не отображает, а инструмент, читающий только секции, их не видит. Щель появляется, когда дописывают данные и сдвигают следующую секцию, не меняя концы предыдущих.
 
 ## PE-EXP-001 — Директория экспортов вне образа
 

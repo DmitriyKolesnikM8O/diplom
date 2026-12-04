@@ -143,6 +143,71 @@ impl Rule for EmptyVirtualSize {
     }
 }
 
+/// `PE-SEC-003`: `SizeOfRawData` is not a multiple of `FileAlignment`.
+///
+/// The loader reads raw data in file-aligned blocks, while a parser that trusts
+/// `SizeOfRawData` stops at the exact byte. A size that is not a multiple of
+/// `FileAlignment` therefore makes the two read different amounts, and it is
+/// also how a payload is appended to a section without moving its declared end.
+pub struct UnalignedRawSize;
+
+impl UnalignedRawSize {
+    const META: RuleMeta = RuleMeta {
+        id: "PE-SEC-003",
+        title: "SizeOfRawData не кратен FileAlignment",
+        description: "Размер сырых данных секции не кратен FileAlignment. Загрузчик читает \
+                      данные блоками выравнивания, а инструмент, доверяющий SizeOfRawData, \
+                      остановится на объявленном байте. Хвост блока при этом остаётся в файле \
+                      и не попадает в отчёт: так дописывают данные, не меняя конец секции.",
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        category: Category::Section,
+        family: "section-raw-bounds",
+        profiles: SPEC_SECURITY,
+        references: &[PE_SPEC, "materials/rules_catalog.md"],
+        since: "0.1.0",
+    };
+}
+
+impl Rule for UnalignedRawSize {
+    fn meta(&self) -> &'static RuleMeta {
+        &Self::META
+    }
+
+    fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
+        let Some(header) = ctx.file.optional else {
+            return;
+        };
+        let alignment = u64::from(header.file_alignment);
+        if alignment == 0 {
+            return;
+        }
+
+        for (index, section) in ctx.file.sections.iter().enumerate() {
+            let size = u64::from(section.size_of_raw_data);
+            if size == 0 || size % alignment == 0 {
+                continue;
+            }
+
+            let aligned = size.saturating_add(alignment - 1) / alignment * alignment;
+            out.push(
+                Self::META
+                    .finding(format!(
+                        "Секция #{index} {} объявляет {size:#x} байт сырых данных, это не \
+                         кратно FileAlignment ({alignment:#x}); загрузчик прочитает {aligned:#x}",
+                        name(section)
+                    ))
+                    .with_evidence(
+                        field("sections[].sizeOfRawData")
+                            .at_opt(entry_offset(ctx, index, section::SIZE_OF_RAW_DATA_OFFSET))
+                            .expected(format!("кратно {alignment:#x}"))
+                            .actual(format!("{size:#x}")),
+                    ),
+            );
+        }
+    }
+}
+
 /// `PE-SEC-005`: two sections overlap in memory.
 pub struct VirtualOverlap;
 
@@ -400,28 +465,167 @@ impl Rule for TrailingEmptySections {
     }
 }
 
+/// Minimum number of non-zero bytes in a gap before it is reported.
+///
+/// Linkers pad between sections with zeros and occasionally leave a stray byte.
+/// A deliberate payload is larger than that, so the threshold keeps alignment
+/// padding out of the report.
+const MIN_HIDDEN_GAP_DATA: usize = 16;
+
+/// One section's raw range, clipped to the file.
+#[derive(Debug, Clone, Copy)]
+struct RawRange {
+    start: u64,
+    end: u64,
+    index: usize,
+}
+
+/// `PE-SEC-019`: data lies between the raw ranges of two sections.
+///
+/// The overlay partition covers bytes before the first section and after the
+/// last one, but not the holes between them. A file can therefore carry a
+/// payload in a gap while every section still ends where it says it does, and a
+/// scanner that walks the section table never reads those bytes.
+pub struct HiddenBetweenSections;
+
+impl HiddenBetweenSections {
+    const META: RuleMeta = RuleMeta {
+        id: "PE-SEC-019",
+        title: "Данные между секциями вне отображения",
+        description: "Между сырыми диапазонами двух секций лежат ненулевые байты, которые не \
+                      принадлежат ни одной секции и не являются overlay. Загрузчик их не \
+                      отображает, а инструмент, читающий только секции, их не видит. \
+                      Щель появляется, когда дописывают данные и сдвигают следующую секцию, \
+                      не меняя концы предыдущих.",
+        severity: Severity::High,
+        confidence: Confidence::High,
+        category: Category::Section,
+        family: "section-hidden-data",
+        profiles: SECURITY_ONLY,
+        references: &[PE_SPEC, "materials/rules_catalog.md"],
+        since: "0.1.0",
+    };
+}
+
+impl Rule for HiddenBetweenSections {
+    fn meta(&self) -> &'static RuleMeta {
+        &Self::META
+    }
+
+    fn evaluate(&self, ctx: &AnalysisContext<'_>, out: &mut Findings) {
+        let Some(header) = ctx.file.optional else {
+            return;
+        };
+        let file_size = ctx.data.len() as u64;
+        if file_size == 0 {
+            return;
+        }
+
+        let mut ranges: Vec<RawRange> = ctx
+            .file
+            .sections
+            .iter()
+            .enumerate()
+            .filter_map(|(index, section)| {
+                let start = u64::from(section.pointer_to_raw_data);
+                let size = u64::from(section.size_of_raw_data);
+                if size == 0 || start >= file_size {
+                    return None;
+                }
+                let end = start.saturating_add(size).min(file_size);
+                (start < end).then_some(RawRange { start, end, index })
+            })
+            .collect();
+        if ranges.is_empty() {
+            return;
+        }
+        ranges.sort_unstable_by_key(|range| range.start);
+
+        // Start at the end of the headers: bytes inside them are described by
+        // the header rules, and the first raw range is normally adjacent.
+        let mut cursor = u64::from(header.size_of_headers).min(file_size);
+        let mut previous = None;
+        for range in ranges {
+            if range.start > cursor {
+                report_gap(ctx, out, cursor, range.start, previous, range.index);
+            }
+            cursor = cursor.max(range.end);
+            previous = Some(range.index);
+        }
+    }
+}
+
+/// Reports one gap when it holds enough non-zero bytes.
+fn report_gap(
+    ctx: &AnalysisContext<'_>,
+    out: &mut Findings,
+    start: u64,
+    end: u64,
+    previous: Option<usize>,
+    next: usize,
+) {
+    let length = end.saturating_sub(start);
+    if length < MIN_HIDDEN_GAP_DATA as u64 {
+        return;
+    }
+    let Some(bytes) = usize::try_from(start)
+        .ok()
+        .zip(usize::try_from(end).ok())
+        .and_then(|(start, end)| ctx.data.get(start..end))
+    else {
+        return;
+    };
+    let non_zero = bytes.iter().filter(|byte| **byte != 0).count();
+    if non_zero < MIN_HIDDEN_GAP_DATA {
+        return;
+    }
+
+    let placement = match previous {
+        Some(previous) => format!("Между секциями #{previous} и #{next}"),
+        None => format!("Перед секцией #{next}"),
+    };
+    out.push(
+        HiddenBetweenSections::META
+            .finding(format!(
+                "{placement} лежит {length:#x} байт вне отображаемых секций, \
+                 ненулевых {non_zero}"
+            ))
+            .with_evidence(
+                field("sections[].pointerToRawData")
+                    .expected("сырые диапазоны идут подряд до последней секции")
+                    .actual(format!(
+                        "разрыв {start:#x}..{end:#x}, {non_zero} ненулевых байт"
+                    )),
+            ),
+    );
+}
+
 static RAW_BEYOND_FILE: RawBeyondFile = RawBeyondFile;
 static EMPTY_VIRTUAL_SIZE: EmptyVirtualSize = EmptyVirtualSize;
+static UNALIGNED_RAW_SIZE: UnalignedRawSize = UnalignedRawSize;
 static VIRTUAL_OVERLAP: VirtualOverlap = VirtualOverlap;
 static WRITABLE_EXECUTABLE: WritableExecutable = WritableExecutable;
 static RAW_INSIDE_HEADERS: RawInsideHeaders = RawInsideHeaders;
 static TRAILING_EMPTY_SECTIONS: TrailingEmptySections = TrailingEmptySections;
+static HIDDEN_BETWEEN_SECTIONS: HiddenBetweenSections = HiddenBetweenSections;
 
 /// Every section rule, in registry order.
 pub(crate) static RULES: &[&dyn Rule] = &[
     &RAW_BEYOND_FILE,
     &EMPTY_VIRTUAL_SIZE,
+    &UNALIGNED_RAW_SIZE,
     &VIRTUAL_OVERLAP,
     &WRITABLE_EXECUTABLE,
     &RAW_INSIDE_HEADERS,
     &TRAILING_EMPTY_SECTIONS,
+    &HIDDEN_BETWEEN_SECTIONS,
 ];
 
 #[cfg(test)]
 mod tests {
     use super::{
-        EmptyVirtualSize, RawBeyondFile, RawInsideHeaders, TrailingEmptySections, VirtualOverlap,
-        WritableExecutable,
+        EmptyVirtualSize, HiddenBetweenSections, RawBeyondFile, RawInsideHeaders,
+        TrailingEmptySections, UnalignedRawSize, VirtualOverlap, WritableExecutable,
     };
     use crate::analysis::rules::test_support;
     use crate::pe::{optional, section};
@@ -601,5 +805,69 @@ mod tests {
 
         let findings = test_support::run(&TrailingEmptySections, &builder);
         assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn an_aligned_raw_size_is_accepted() {
+        let findings = test_support::run(&UnalignedRawSize, &PeBuilder::pe32());
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn an_unaligned_raw_size_is_a_finding() {
+        let mut builder = PeBuilder::pe32();
+        // The default file alignment is 0x200; 0x300 is in the middle of a
+        // block, so the loader reads more than the header declares.
+        write_section(&mut builder, 0, [0x1000, 0x1000, 0x300, 0x200, 0x6000_0020]);
+
+        let findings = test_support::run(&UnalignedRawSize, &builder);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings.as_slice().first().map(|f| f.id),
+            Some("PE-SEC-003")
+        );
+    }
+
+    /// A two-section image with a controllable gap between the raw ranges.
+    fn sections_with_gap() -> PeBuilder {
+        let mut builder = PeBuilder::pe32();
+        assert!(builder.patch_u16(
+            builder.coff_offset() + crate::pe::coff::NUMBER_OF_SECTIONS_OFFSET,
+            2
+        ));
+        // 0x200..0x300 and 0x380..0x400: the gap is 0x300..0x380.
+        write_section(&mut builder, 0, [0x1000, 0x1000, 0x100, 0x200, 0x6000_0020]);
+        write_section(&mut builder, 1, [0x1000, 0x2000, 0x80, 0x380, 0x4000_0040]);
+        builder
+    }
+
+    #[test]
+    fn a_zero_filled_gap_is_padding_not_a_finding() {
+        let findings = test_support::run(&HiddenBetweenSections, &sections_with_gap());
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn data_in_a_gap_between_sections_is_a_finding() {
+        let mut builder = sections_with_gap();
+        assert!(builder.patch_bytes(0x300, b"hidden payload that nobody maps"));
+        assert!(builder.patch_bytes(0x380, b"\0\0\0\0"));
+
+        let findings = test_support::run(&HiddenBetweenSections, &builder);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings.as_slice().first().map(|f| f.id),
+            Some("PE-SEC-019")
+        );
+    }
+
+    #[test]
+    fn data_after_the_last_section_is_left_to_the_overlay_rules() {
+        let mut builder = PeBuilder::pe32();
+        write_section(&mut builder, 0, [0x1000, 0x1000, 0x100, 0x200, 0x6000_0020]);
+        assert!(builder.patch_bytes(0x300, b"trailing payload"));
+
+        let findings = test_support::run(&HiddenBetweenSections, &builder);
+        assert!(findings.is_empty());
     }
 }
