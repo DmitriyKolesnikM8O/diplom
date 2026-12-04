@@ -142,6 +142,9 @@ struct RawRecord {
 }
 
 /// One line of `summary.csv`.
+///
+/// `elapsed_us` is not part of that file; it goes to `timings.csv`, which is
+/// not committed.
 struct SummaryRow {
     file: String,
     size: u64,
@@ -436,6 +439,7 @@ fn run_one(options: Options, dirty: Option<bool>) -> Result<(), Box<dyn std::err
     let elapsed = started.elapsed().as_secs_f64();
 
     write_summary_csv(&options.out.join("summary.csv"), &rows)?;
+    write_timings_csv(&options.out.join("timings.csv"), &rows)?;
     write_rules_csv(&options.out.join("rules.csv"), &stats)?;
     write_environment(
         &options.out.join("environment.json"),
@@ -811,22 +815,25 @@ fn elapsed_us(elapsed: std::time::Duration) -> u64 {
 }
 
 /// Writes the per-file CSV table.
+///
+/// Wall-clock time is kept out of this file on purpose: `summary.csv` is
+/// committed, and a timing column made every row differ on every run, hiding
+/// the rows that actually changed. Timings live in `timings.csv`.
 fn write_summary_csv(path: &Path, rows: &[SummaryRow]) -> Result<(), Box<dyn std::error::Error>> {
     let mut out = BufWriter::new(File::create(path)?);
     writeln!(
         out,
-        "file,size,status,status_ok,elapsed_us,security,level,findings,diagnostics,goblin_ok,\
+        "file,size,status,status_ok,security,level,findings,diagnostics,goblin_ok,\
          agree_sections,agree_format,agree_entry,agree_image_base"
     )?;
     for row in rows {
         writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv(&row.file),
             row.size,
             row.status,
             row.status_ok,
-            row.elapsed_us,
             row.security,
             row.level,
             csv(&row.findings),
@@ -837,6 +844,16 @@ fn write_summary_csv(path: &Path, rows: &[SummaryRow]) -> Result<(), Box<dyn std
             row.agree_entry,
             row.agree_base
         )?;
+    }
+    Ok(())
+}
+
+/// Writes the per-file timings, which change on every run.
+fn write_timings_csv(path: &Path, rows: &[SummaryRow]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = BufWriter::new(File::create(path)?);
+    writeln!(out, "file,size,elapsed_us")?;
+    for row in rows {
+        writeln!(out, "{},{},{}", csv(&row.file), row.size, row.elapsed_us)?;
     }
     Ok(())
 }
