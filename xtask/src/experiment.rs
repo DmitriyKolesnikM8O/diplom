@@ -204,9 +204,13 @@ struct Stats {
 /// Runs the experiment.
 pub fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_args(args)?;
+    // Captured before anything is written: summary.csv, rules.csv and
+    // summary.md are tracked, so a check after the run would always see them as
+    // modified and report `dirty: true` even on a clean checkout.
+    let dirty = git_dirty();
 
     if options.dataset != Dataset::All {
-        return run_one(options);
+        return run_one(options, dirty);
     }
 
     // `all` is the one-command reproduction of the phase 11 tables: both
@@ -218,13 +222,13 @@ pub fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             out: base.join(dataset.as_str()),
             ..options.clone()
         };
-        run_one(single)?;
+        run_one(single, dirty)?;
     }
     Ok(())
 }
 
 /// Runs one dataset into `options.out`.
-fn run_one(options: Options) -> Result<(), Box<dyn std::error::Error>> {
+fn run_one(options: Options, dirty: Option<bool>) -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
 
     std::fs::create_dir_all(&options.out)?;
@@ -438,6 +442,7 @@ fn run_one(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         &options,
         &directory,
         available_count,
+        dirty,
         manifest.as_ref(),
     )?;
     write_summary(
@@ -869,6 +874,7 @@ fn write_environment(
     options: &Options,
     directory: &Path,
     files_available: usize,
+    dirty: Option<bool>,
     manifest: Option<&corpus::Manifest>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[derive(Serialize)]
@@ -895,8 +901,8 @@ fn write_environment(
     }
 
     // Untracked files are the experiment's own output, so they must not make a
-    // clean checkout look modified.
-    let status = command_output("git", &["status", "--porcelain", "--untracked-files=no"]);
+    // clean checkout look modified. The value is captured before the run writes
+    // its tracked artifacts (see `run_one`).
     let environment = Environment {
         tool: "peaudit",
         version: env!("CARGO_PKG_VERSION"),
@@ -907,7 +913,7 @@ fn write_environment(
         cpu: std::env::var("PROCESSOR_IDENTIFIER").ok(),
         rustc: command_output("rustc", &["-V"]),
         commit: command_output("git", &["rev-parse", "HEAD"]),
-        dirty: status.map(|status| !status.trim().is_empty()),
+        dirty,
         dataset: options.dataset.as_str(),
         directory: directory.display().to_string(),
         files_available,
@@ -1161,6 +1167,15 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Returns `true` when tracked files differ from `HEAD`.
+///
+/// Untracked files are ignored: a fetched corpus and the experiment's own
+/// output are expected to be untracked.
+fn git_dirty() -> Option<bool> {
+    command_output("git", &["status", "--porcelain", "--untracked-files=no"])
+        .map(|status| !status.is_empty())
 }
 
 /// UTC date in `YYYY-MM-DD`, without pulling a date crate into the workspace.
