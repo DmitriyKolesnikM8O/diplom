@@ -5,7 +5,7 @@
 - date (UTC): 2026-12-04
 - files: 1000 of 4177 PE file(s)
 - bytes: 493785000 (470.91 MiB)
-- wall time: 270.06 s (3.7 files/s, 1.7 MiB/s)
+- wall time: 276.55 s (3.6 files/s, 1.7 MiB/s)
 - panics: 0
 
 ## Parse status
@@ -52,4 +52,4 @@ Structural findings outside the documented allowlist: 0 file(s), 0.00%.
 
 | median | p95 | max |
 |---|---|---|
-| 75.67 ms | 890.01 ms | 8751.69 ms |
+| 75.72 ms | 907.51 ms | 8428.26 ms |
