@@ -178,22 +178,39 @@ impl Rule for FileAlignment {
         };
         let alignment = header.file_alignment;
         let section_alignment = header.section_alignment;
-        let low_alignment = section_alignment != 0
-            && section_alignment < spec::PAGE_ALIGNMENT
-            && alignment == section_alignment;
+        // Below the page size the two alignments must be equal; above it the
+        // file alignment only has to be a power of two in range.
+        let low_alignment = section_alignment != 0 && section_alignment < spec::PAGE_ALIGNMENT;
         let in_range = (spec::MIN_FILE_ALIGNMENT..=spec::MAX_FILE_ALIGNMENT).contains(&alignment);
+        let valid = alignment != 0
+            && alignment.is_power_of_two()
+            && if low_alignment {
+                alignment == section_alignment
+            } else {
+                in_range
+            };
 
-        if alignment != 0 && alignment.is_power_of_two() && (in_range || low_alignment) {
+        if valid {
             return;
         }
+
+        let expectation = if low_alignment {
+            format!(
+                "при SectionAlignment {section_alignment:#x} < {:#x} FileAlignment должен быть равен ей",
+                spec::PAGE_ALIGNMENT
+            )
+        } else {
+            format!(
+                "степень двойки в [{:#x}, {:#x}]",
+                spec::MIN_FILE_ALIGNMENT,
+                spec::MAX_FILE_ALIGNMENT
+            )
+        };
 
         out.push(
             Self::META
                 .finding(format!(
-                    "FileAlignment = {alignment:#x}: ожидается степень двойки в диапазоне \
-                     [{:#x}, {:#x}] или low-alignment значение, равное SectionAlignment",
-                    spec::MIN_FILE_ALIGNMENT,
-                    spec::MAX_FILE_ALIGNMENT
+                    "FileAlignment = {alignment:#x}: ожидается {expectation}"
                 ))
                 .with_evidence(
                     field("optional.fileAlignment")
@@ -201,11 +218,7 @@ impl Rule for FileAlignment {
                             .offset
                             .saturating_add(optional::FILE_ALIGNMENT_OFFSET))
                             as u64)
-                        .expected(format!(
-                            "степень двойки в [{:#x}, {:#x}]",
-                            spec::MIN_FILE_ALIGNMENT,
-                            spec::MAX_FILE_ALIGNMENT
-                        ))
+                        .expected(expectation)
                         .actual(format!("{alignment:#x}")),
                 ),
         );
@@ -627,6 +640,26 @@ mod tests {
 
         let findings = test_support::run(&FileAlignment, &builder);
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn a_low_alignment_image_with_a_different_file_alignment_is_a_finding() {
+        // SectionAlignment below the page size must equal FileAlignment; 0x400
+        // with 0x200 is the "low alignment mismatch" Corkami demonstrates.
+        let mut builder = PeBuilder::pe32();
+        assert!(patch_u32(
+            &mut builder,
+            optional::SECTION_ALIGNMENT_OFFSET,
+            0x400
+        ));
+        assert!(patch_u32(
+            &mut builder,
+            optional::FILE_ALIGNMENT_OFFSET,
+            0x200
+        ));
+
+        let findings = test_support::run(&FileAlignment, &builder);
+        assert_eq!(findings.len(), 1);
     }
 
     #[test]
