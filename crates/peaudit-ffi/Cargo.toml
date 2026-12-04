@@ -17,3 +17,5 @@ workspace = true
 
 [dependencies]
 peaudit-core = { path = "../peaudit-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }

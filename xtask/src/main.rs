@@ -21,6 +21,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     match args.next().as_deref() {
         Some("ci") => ci(),
         Some("rules-doc") => rules_doc(),
+        Some("ffi-header") => ffi_header(args.next().as_deref() == Some("--check")),
+        Some("fixture") => fixture(),
         Some("help") | None => {
             print_help();
             Ok(())
@@ -31,6 +33,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 fn ci() -> Result<(), Box<dyn std::error::Error>> {
     run_cargo(&["fmt", "--all", "--check"])?;
+    ffi_header(true)?;
     run_cargo(&[
         "clippy",
         "--workspace",
@@ -52,6 +55,50 @@ fn rules_doc() -> Result<(), Box<dyn std::error::Error>> {
     let path = "docs/rules.md";
     let text = peaudit_core::analysis::rules::markdown();
     std::fs::write(path, text)?;
+    println!("wrote {path}");
+    Ok(())
+}
+
+/// Generates `include/peaudit.h` from the FFI crate, or checks that the
+/// committed header is up to date.
+fn ffi_header(check: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let path = "include/peaudit.h";
+    let bindings = cbindgen::Builder::new()
+        .with_crate("crates/peaudit-ffi")
+        .with_config(cbindgen::Config::from_file("cbindgen.toml")?)
+        .generate()
+        .map_err(|err| format!("cbindgen failed: {err}"))?;
+
+    let mut buffer = Vec::new();
+    bindings.write(&mut buffer);
+    let generated = String::from_utf8(buffer)?;
+
+    if check {
+        let committed = std::fs::read_to_string(path)?;
+        if committed == generated {
+            println!("{path} is up to date");
+            return Ok(());
+        }
+        return Err(
+            format!("{path} is stale; run `cargo xtask ffi-header` and commit the result").into(),
+        );
+    }
+
+    std::fs::create_dir_all("include")?;
+    std::fs::write(path, generated)?;
+    println!("wrote {path}");
+    Ok(())
+}
+
+/// Writes the deterministic PE fixture used by the C smoke test.
+///
+/// The bytes come from `PeBuilder`, so the fixture can be regenerated instead
+/// of being an unexplained binary blob.
+fn fixture() -> Result<(), Box<dyn std::error::Error>> {
+    let path = "testdata/minimal-pe32.exe";
+    let bytes = peaudit_core::testutil::PeBuilder::pe32().into_bytes();
+    std::fs::create_dir_all("testdata")?;
+    std::fs::write(path, bytes)?;
     println!("wrote {path}");
     Ok(())
 }
@@ -84,6 +131,8 @@ Usage: cargo xtask <task>
 Tasks:
   ci          Run the same checks as CI (fmt, clippy, test, doc)
   rules-doc   Regenerate docs/rules.md from RuleMeta
+  ffi-header  Regenerate include/peaudit.h (`--check` verifies only)
+  fixture     Regenerate testdata/minimal-pe32.exe from PeBuilder
   help        Show this help
 "
     );

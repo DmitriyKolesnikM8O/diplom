@@ -14,3 +14,4 @@ workspace = true
 
 [dependencies]
 peaudit-core = { path = "../crates/peaudit-core" }
+cbindgen = "0.29"

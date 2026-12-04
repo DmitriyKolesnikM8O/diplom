@@ -99,6 +99,38 @@ jobs:
       - name: Check
         run: cargo check --workspace --all-targets --locked --target i686-unknown-linux-gnu
 
+  ffi:
+    name: ffi smoke (ubuntu)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ffi
+
+      - name: Check the generated header
+        run: cargo xtask ffi-header --check
+
+      - name: Build the shared library
+        run: cargo build -p peaudit-ffi --release --locked
+
+      - name: Compile the C smoke test
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude \
+             crates/peaudit-ffi/c/smoke.c -Ltarget/release -lpeaudit_ffi -o ffi-smoke
+
+      - name: Run the C smoke test
+        run: LD_LIBRARY_PATH=target/release ./ffi-smoke testdata/minimal-pe32.exe
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

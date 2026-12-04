@@ -123,6 +123,7 @@ materials/             рабочие материалы ВКР: план, ис�
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | слои, поток данных, принципы |
 | [`docs/cli.md`](docs/cli.md) | команды, флаги, коды возврата, лимиты |
+| [`docs/ffi.md`](docs/ffi.md) | C ABI: сборка, владение памятью, коды ошибок |
 | [`docs/adr/`](docs/adr/) | архитектурные решения: partial parsing, три профиля |
 | [`docs/backlog.md`](docs/backlog.md) | сознательно отложенные идеи |
 | [`docs/experiments/`](docs/experiments/) | зафиксированные замеры производительности |

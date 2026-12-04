@@ -6,6 +6,7 @@
 *.pdb
 *.profraw
 *.profdata
+*.obj
 /incremental/
 
 # Cargo.lock НЕ игнорируется: в проекте есть бинарники (CLI),
