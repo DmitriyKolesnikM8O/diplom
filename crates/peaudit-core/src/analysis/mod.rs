@@ -5,6 +5,7 @@
 //! then only argument parsing and output formatting, and the FFI layer is only
 //! a C wrapper around the same call.
 
+pub mod calibration;
 pub mod finding;
 pub mod profile;
 pub mod registry;

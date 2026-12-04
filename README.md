@@ -53,6 +53,20 @@ cargo xtask ci
 cargo build --workspace --release
 ```
 
+## Проверка на корпусах
+
+```powershell
+# Corkami по пину из corpus/corkami.toml (checkout в corpus/ не коммитится)
+cargo xtask corpus fetch
+
+# FP на System32 + recall на Corkami + сверка с goblin, одной командой
+cargo xtask experiment --dataset all --limit 1000
+```
+
+Результаты складываются в `docs/experiments/<date>/`; методика и цифры
+последнего прогона — в
+[`docs/experiments/2026-12-04-phase11/`](docs/experiments/2026-12-04-phase11/README.md).
+
 ## Использование
 
 ```powershell

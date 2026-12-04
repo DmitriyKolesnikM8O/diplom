@@ -3,6 +3,9 @@
 //! Run tasks with `cargo xtask <task>` (the alias is defined in
 //! `.cargo/config.toml`).
 
+mod corpus;
+mod experiment;
+
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
@@ -23,6 +26,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("rules-doc") => rules_doc(),
         Some("ffi-header") => ffi_header(args.next().as_deref() == Some("--check")),
         Some("fixture") => fixture(),
+        Some("corpus") => match args.next().as_deref() {
+            Some("fetch") => corpus::fetch(),
+            Some("status") => corpus::status(),
+            _ => Err("usage: cargo xtask corpus <fetch|status>".into()),
+        },
+        Some("experiment") => experiment::run(args.collect()),
+        Some("goblin-worker") => {
+            let path = args.next().ok_or("usage: xtask goblin-worker <file>")?;
+            experiment::goblin_worker(&path)
+        }
         Some("help") | None => {
             print_help();
             Ok(())
@@ -32,6 +45,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn ci() -> Result<(), Box<dyn std::error::Error>> {
+    corpus::load_manifest()?;
+    println!("corpus manifest is valid");
     run_cargo(&["fmt", "--all", "--check"])?;
     ffi_header(true)?;
     run_cargo(&[
@@ -133,7 +148,15 @@ Tasks:
   rules-doc   Regenerate docs/rules.md from RuleMeta
   ffi-header  Regenerate include/peaudit.h (`--check` verifies only)
   fixture     Regenerate testdata/minimal-pe32.exe from PeBuilder
+  corpus      Clone the pinned Corkami corpus (`fetch`) or show `status`
+  experiment  Analyze a corpus and write raw.jsonl, CSV tables, environment
   help        Show this help
+
+Experiment options:
+  --dataset <corkami|system32|all>  Corpus to analyse (required)
+  --out <dir>                       Output directory
+  --limit <n>                       Stride sample of n files
+  --no-differential                 Skip the goblin comparison
 "
     );
 }

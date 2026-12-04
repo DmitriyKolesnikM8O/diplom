@@ -102,8 +102,15 @@
 - `peaudit-core`: soak-тест на 1 000 000 мутированных входов (`--release --ignored`): 20.5 с, ни одной паники и ни одного нарушения контракта. Это замена fuzz-кампании, которую roadmap допускает при нехватке места.
 - `peaudit-core`: тесты лимитов на гигантские объявления — 65 535 секций упираются в `max_sections` с диагностикой `limit.exceeded`, `SizeOfRawData = u32::MAX` сохраняется в модели и даёт `PE-SEC-001`, а не попытку чтения.
 - `docs/experiments/2026-12-04-phase10-stability.md` — методика, результаты soak, инвентаризация лимитов и аудит паник.
+- `cargo xtask corpus fetch|status` и `corpus/corkami.toml`: Corkami пиннится коммитом `6d277c8`, манифест хранит 69 файлов — 54 с ожиданиями (58 пар «файл → правило») и 15 контролей с `note`; checkout в `corpus/corkami` не попадает в репозиторий.
+- `cargo xtask experiment --dataset corkami|system32|all`: страйд-выборка, `raw.jsonl`, `summary.csv`, `rules.csv`, `environment.json`, `summary.md`; recall по файлам и по парам «файл → правило», FP по общему allowlist, сверка с `goblin` в дочернем процессе (`xtask goblin-worker`), потому что `catch_unwind` не переживает abort.
+- `peaudit_core::analysis::calibration` — единый список задокументированных находок на системных образах: корпусный тест и `xtask` считают FP одинаково и больше не расходятся.
+- `docs/experiments/2026-12-04-phase11/README.md` и `tables.md` — воспроизведение одной командой, состав корпусов, recall 54/54 (58/58), структурные FP 0.00% на 1000 файлах System32, дифференциал с `goblin`, разбор контролей и ограничения.
 
 ### Fixed
+
+- `peaudit-core`: общий бюджет thunk'ов на всю директорию импортов — не больше `data.len() / width` записей. Раньше тысячи дескрипторов, указывающих на один массив, умножали модель на число дескрипторов и роняли процесс на `manyimportsW7.exe`; теперь таблица пропорциональна файлу, а `limit.exceeded` выдаётся один раз на таблицу.
+- `peaudit-core`: `PE-OPT-004` проверяет low-alignment образы по спецификации — при `SectionAlignment < 0x1000` требуется `FileAlignment == SectionAlignment`, а не просто степень двойки в диапазоне. `lowaldiff.exe` из Corkami это и показал.
 
 - `peaudit-core`: файл, обрезанный внутри каталога директорий, больше не может получить состояние `complete` — `directories.truncated` стал уровнем `error`, как и усечение любой другой структуры.
 - `peaudit-core`: убран мёртвый путь в разборе подписи `PE\0\0` вместе с недостижимой веткой чтения.
@@ -114,6 +121,10 @@
 
 ### Changed
 
+- Дифференциальное согласие с `goblin` считается только по значениям, которые вернули оба парсера: при `partial` отсутствующее у `peaudit` поле — это отсутствие значения, а не расхождение. На Corkami это 178 сравнений формата/точки входа/image base и 185 по числу секций, все совпадают.
+- `environment.json` эксперимента пишет `files_available` — сколько PE-файлов было в каталоге до страйд-выборки, чтобы знаменатель FP и recall был воспроизводим.
+- `crates/peaudit-core/tests/system_corpus.rs` использует `analysis::calibration` вместо собственного списка исключений.
+- Тесты: ядро — 463 unit-теста (+2 `ignored`), `peaudit-cli` — 24 unit и 34 интеграционных, `peaudit-ffi` — 13; `cargo xtask ci` зелёный.
 - **Схема отчёта `1.2`**: в `metrics.entropy` добавлены `window` (`size`, `max`, `offset`, `high`, `windows`) и `overlay` (`entropy`, `size`). Изменение аддитивное, поэтому minor; `docs/report-schema.md` и `docs/report.schema.json` обновлены, пример в документации — реальный вывод.
 - **Схема отчёта `1.1`**: добавлены значения `category` — `rich`, `overlay`, `entropy`. Изменение аддитивное (новые варианты перечисления), поэтому minor; ADR-0006 и `docs/report-schema.md` обновлены.
 - **ADR-0005**: диагностика фиксирует решение парсера, находка — несоответствие спецификации; правило не дублирует диагностику. Следствие — убрана диагностика `coff.no-sections` (её заменит правило `PE-COFF-001`).

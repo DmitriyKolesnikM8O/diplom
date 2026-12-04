@@ -1,0 +1,284 @@
+# Corkami PE corpus: pinned revision and expectations.
+#
+# The corpus itself is not committed (`/corpus/` is in .gitignore); this file is.
+# `cargo xtask corpus fetch` clones the pinned commit into `corpus/corkami` and
+# checks that every file below is present. `cargo xtask experiment --dataset
+# corkami` analyses each file and compares the findings with `expect`.
+#
+# Expectations are derived from `PE/readme.txt` in the corpus, not from the
+# output of peaudit: each entry names the structural rule that *must* fire for
+# the anomaly the file demonstrates. Files that are absent from `[files]` are
+# controls: they exercise valid or out-of-scope layouts and are expected to be
+# reported as clean or as a documented limitation, not to prove a detection.
+#
+# Rule IDs are the ones in `docs/rules.md`. `status` pins the parse outcome when
+# the point of the file is that it is not a PE image at all.
+
+version = 1
+source = "https://github.com/corkami/pocs"
+commit = "6d277c83efdceb6916ee8c6efe6ff0639cc6193f"
+committed = "2024-12-22"
+license = "BSD-2-Clause"
+path = "PE/bin"
+
+[files."65535sects.exe"]
+expect = ["PE-COFF-001"]
+note = "65536 declared sections: the parser must cap them and report the count"
+
+[files."96emptysections.exe"]
+note = "control: 95 sections with VirtualSize but no raw data are valid BSS-like sections"
+
+[files."appendeddata.exe"]
+expect = ["PE-OVL-001"]
+note = "data appended after the last section"
+
+[files."appendedhdr.exe"]
+expect = ["PE-OPT-003", "PE-SEC-012"]
+note = "NT headers live in appended data and SizeOfHeaders is extended over the section"
+
+[files."appendedsecttbl.exe"]
+expect = ["PE-OPT-003", "PE-SEC-012"]
+note = "section table in appended data, covered by an extended SizeOfHeaders"
+
+[files."apphdrW7.exe"]
+expect = ["PE-OPT-003", "PE-SEC-012"]
+note = "NT headers in appended data, Windows 7 variant"
+
+[files."appsectableW7.exe"]
+expect = ["PE-OPT-003"]
+note = "section table in appended data, Windows 7 variant"
+
+[files."bigSoRD.exe"]
+expect = ["PE-SEC-001"]
+note = "SizeOfRawData 0xFFFF0200 is larger than the file"
+
+[files."d_tiny.dll"]
+status = "failed"
+note = "MZ and PE signature only; there is not enough header to parse"
+
+[files."debug.exe"]
+note = "control: the debug directory is valid; only the referenced symbol payload is absent"
+
+[files."dosZMXP.exe"]
+status = "failed"
+note = "DOS MZ image without a PE header"
+
+[files."dllmaxvals.dll"]
+expect = ["PE-OPT-003"]
+note = "maximal header values: SizeOfHeaders is not a multiple of FileAlignment"
+
+[files."dllnegep.dll"]
+expect = ["PE-OPT-006"]
+note = "negative entry point, so the address is outside every section"
+
+[files."dllord.dll"]
+expect = ["PE-EXP-003"]
+note = "exports by ordinal over a deliberately corrupted export structure"
+
+[files."dllweirdexp.dll"]
+note = "control: fake and overlong export names, but the three export arrays are consistent"
+
+[files."duphead.exe"]
+note = "control: raw pointer 0x1ff is unaligned but does not overlap the declared headers"
+
+[files."dupsec.exe"]
+expect = ["PE-SEC-012"]
+note = "several sections share the same raw space that starts inside the headers"
+
+[files."exe2pe.exe"]
+status = "failed"
+note = "a DOS image that patches itself into a PE image at run time"
+
+[files."exportobf.exe"]
+note = "control: fake exports, but the export arrays are structurally consistent"
+
+[files."fakenet.exe"]
+note = "control: the fake .NET entry point still lands in the executable section"
+
+[files."foldedhdr.exe"]
+note = "control: the header is folded so the declared image is degenerate; no single rule names it"
+
+[files."foldedhdrW7.exe"]
+note = "control: the header is folded, Windows 7 variant"
+
+[files."footer.exe"]
+expect = ["PE-OPT-003", "PE-SEC-012"]
+note = "NT headers stored at the bottom of the file, so SizeOfHeaders covers the section"
+
+[files."hiddenappdata1.exe"]
+note = "control: payload sits in the gap between two sections, which the overlay partition does not cover"
+
+[files."hiddenappdata2.exe"]
+note = "control: payload is inside an enlarged last section, so it is not outside the image"
+
+[files."impbyord.exe"]
+note = "control: one module is imported by name, the other by ordinal, so imports are not ordinal-only"
+
+[files."imports_badterm.exe"]
+expect = ["PE-IMP-003"]
+note = "the chain ends with an empty-name descriptor, so thunk and name RVAs point outside"
+
+[files."imports_nothunk.exe"]
+expect = ["PE-IMP-003"]
+note = "imports a bogus DLL whose thunk arrays are missing"
+
+[files."imports_virtdesc.exe"]
+expect = ["PE-IMP-001"]
+note = "first import descriptor starts in virtual space"
+
+[files."imports_vterm.exe"]
+expect = ["PE-IMP-002"]
+note = "import terminator stored in virtual space, so the chain never ends in the file"
+
+[files."lowaldiff.exe"]
+expect = ["PE-OPT-004"]
+note = "SectionAlignment 0x400 with FileAlignment 0x200: low alignment requires equal values"
+
+[files."maxsec_lowaligW7.exe"]
+expect = ["PE-COFF-001"]
+note = "6666 sections"
+
+[files."maxsecW7.exe"]
+expect = ["PE-COFF-001"]
+note = "8192 sections"
+
+[files."maxvals.exe"]
+expect = ["PE-OPT-003"]
+note = "maximal values: SizeOfHeaders is not a multiple of FileAlignment"
+
+[files."mz.exe"]
+note = "control: a regular tiny PE helper launched by tls_import, not a DOS-only image"
+
+[files."no_dd.exe"]
+expect = ["PE-IMP-004"]
+note = "no data directories at all; imports are resolved by hand"
+
+[files."no_dd64.exe"]
+expect = ["PE-IMP-004"]
+note = "PE32+ version of the no-directory image"
+
+[files."nosectionW7.exe"]
+expect = ["PE-COFF-001"]
+note = "low-alignment image with no section"
+
+[files."nosectionXP.exe"]
+expect = ["PE-COFF-001"]
+note = "XP low-alignment image with no section"
+
+[files."nothing.dll"]
+expect = ["PE-COFF-001"]
+note = "code in the headers, no sections, no entry point, no imports"
+
+[files."nullEP.exe"]
+expect = ["PE-OPT-006"]
+note = "executable image with a zero entry point"
+
+[files."nullvirt.exe"]
+expect = ["PE-SEC-002"]
+note = "section with VirtualSize zero and raw data present"
+
+[files."pdf.exe"]
+expect = ["PE-OVL-001"]
+note = "PDF document appended to the image"
+
+[files."pdf_zip_pe.exe"]
+expect = ["PE-OVL-001"]
+note = "PDF and ZIP headers sit inside the image; the overlay itself starts with zeros"
+
+[files."reshdr.exe"]
+note = "control: the resource tree is shuffled but still self-consistent and cycle-free"
+
+[files."resourceloop.exe"]
+expect = ["PE-RES-001"]
+note = "resource directory that contains itself"
+
+[files."signature.exe"]
+note = "control: the certificate table is structurally valid; verifying PKCS#7 content is out of scope"
+
+[files."tiny.exe"]
+expect = ["PE-COFF-001"]
+note = "sectionless tiny PE"
+
+[files."tinyXP.exe"]
+expect = ["PE-COFF-001"]
+note = "97-byte sectionless PE"
+
+[files."tinygui.exe"]
+expect = ["PE-COFF-001"]
+note = "sectionless tiny GUI PE"
+
+[files."tinydll.dll"]
+expect = ["PE-COFF-001"]
+note = "sectionless tiny DLL"
+
+[files."tinydllXP.dll"]
+expect = ["PE-COFF-001"]
+note = "sectionless tiny DLL, XP variant"
+
+[files."tinydrivXP.sys"]
+expect = ["PE-COFF-001"]
+note = "sectionless tiny driver"
+
+[files."tls.exe"]
+expect = ["PE-TLS-001"]
+note = "standard TLS callbacks"
+
+[files."tls64.exe"]
+expect = ["PE-TLS-001"]
+note = "standard TLS callbacks in PE32+"
+
+[files."tls_aoi.exe"]
+expect = ["PE-TLS-001"]
+note = "TLS AddressOfIndex is used to patch a dword"
+
+[files."tls_aoiOSDET.exe"]
+expect = ["PE-TLS-001"]
+note = "TLS AddressOfIndex turns an import descriptor into a terminator"
+
+[files."tls_exiting.exe"]
+expect = ["PE-TLS-001"]
+note = "TLS callback calls ExitProcess"
+
+[files."tls_import.exe"]
+expect = ["PE-TLS-001", "PE-TLS-002"]
+note = "TLS callback is an import IAT entry that does not map to file bytes"
+
+[files."tls_k32.exe"]
+expect = ["PE-TLS-001"]
+note = "TLS directory next to kernel32-only imports"
+
+[files."tls_noEP.exe"]
+expect = ["PE-TLS-001", "PE-OPT-006"]
+note = "TLS image with no entry point at all"
+
+[files."tls_obfuscation.exe"]
+expect = ["PE-TLS-001"]
+note = "extra fake TLS directory"
+
+[files."tls_onthefly.exe"]
+expect = ["PE-TLS-001"]
+note = "TLS callback list updated at run time"
+
+[files."tls_reloc.exe"]
+expect = ["PE-TLS-001"]
+note = "kernel-range image base with TLS that needs relocation"
+
+[files."tls_virtEP.exe"]
+expect = ["PE-TLS-001", "PE-OPT-006"]
+note = "random entry point outside executable code; the TLS directory itself is valid"
+
+[files."truncatedlast.exe"]
+note = "control: the last section fits the file exactly (0x400 + 0x1b = 0x41b)"
+
+[files."truncsectbl.exe"]
+expect = ["PE-OPT-003"]
+note = "SizeOfHeaders cuts the section table short"
+
+[files."virtsectblXP.exe"]
+status = "partial"
+expect = ["PE-OPT-003"]
+note = "85 sections with the section table outside the file"
+
+[files."weirdsord.exe"]
+expect = ["PE-OVL-001"]
+note = "raw data ends at 0x30f, so 3849 bytes of the file are outside the image"

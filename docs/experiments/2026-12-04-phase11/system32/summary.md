@@ -1,0 +1,55 @@
+# Experiment summary
+
+- dataset: `system32`
+- directory: `C:\Windows\System32`
+- date (UTC): 2026-12-04
+- files: 1000
+- bytes: 493785000 (470.91 MiB)
+- wall time: 391.26 s (2.6 files/s, 1.2 MiB/s)
+- panics: 0
+
+## Parse status
+
+| status | files |
+|---|---|
+| complete | 1000 |
+
+## Security score
+
+| level | files |
+|---|---|
+| clean | 940 |
+| low | 1 |
+| notice | 59 |
+
+## Findings
+
+| rule | findings | files |
+|---|---|---|
+| PE-DBG-002 | 24 | 24 |
+| PE-ENT-001 | 2 | 2 |
+| PE-ENT-002 | 15 | 14 |
+| PE-ENT-003 | 8 | 8 |
+| PE-IMP-005 | 2 | 2 |
+| PE-OPT-008 | 1 | 1 |
+| PE-RES-002 | 105 | 50 |
+| PE-RICH-003 | 4 | 4 |
+| PE-TLS-001 | 13 | 13 |
+
+Files with a structural finding: 91; with an entropy finding: 20.
+
+## False positives
+
+Structural findings outside the documented allowlist: 0 file(s), 0.00%.
+
+
+## Differential parser (goblin)
+
+- goblin parsed: 1000, rejected: 0, panicked: 0
+- agreement on shared parses: format 1000/1000 (100.0%), section count 1000/1000 (100.0%), entry point 1000/1000 (100.0%), image base 1000/1000 (100.0%)
+
+## Time per file
+
+| median | p95 | max |
+|---|---|---|
+| 114.39 ms | 1414.44 ms | 13445.28 ms |

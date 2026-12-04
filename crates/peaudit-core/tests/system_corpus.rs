@@ -148,16 +148,7 @@ fn describe(file: &PeFile) -> String {
 /// Any other structural finding on a system image is treated as a false
 /// positive until proven otherwise.
 fn is_expected_structural(id: &str) -> bool {
-    matches!(
-        id,
-        "PE-OPT-008"
-            | "PE-RICH-001"
-            | "PE-RICH-003"
-            | "PE-IMP-005"
-            | "PE-RES-002"
-            | "PE-TLS-001"
-            | "PE-DBG-002"
-    ) || id.starts_with("PE-OVL-")
+    peaudit_core::analysis::calibration::is_documented_system_finding(id)
 }
 
 #[test]
