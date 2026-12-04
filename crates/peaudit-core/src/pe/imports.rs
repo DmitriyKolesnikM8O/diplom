@@ -13,7 +13,10 @@
 //!
 //! Thunk arrays are linear: the only way to make the parser loop is to omit the
 //! terminator, and that costs one descriptor per 20 bytes until
-//! [`Limits::max_imports`] stops it.
+//! [`Limits::max_imports`] stops it. Descriptors are cheap to repeat, so the
+//! total number of thunks read is also capped by the number of entries the file
+//! could physically hold: thousands of descriptors pointing at one array must
+//! not multiply the model by the descriptor count.
 
 use crate::bytes::Reader;
 use crate::error::Diagnostic;
@@ -212,6 +215,8 @@ pub(crate) fn parse(data: &[u8], file: &PeFile, limits: &Limits) -> (ImportTable
     };
     table.directory_offset = Some(start);
 
+    let width = thunk_width(file);
+    let mut budget = ThunkBudget::new(data.len(), width);
     let mut offset = start;
     for index in 0..limits.max_imports {
         let Some(raw) = slice_at(data, offset, IMPORT_DESCRIPTOR_SIZE) else {
@@ -229,7 +234,15 @@ pub(crate) fn parse(data: &[u8], file: &PeFile, limits: &Limits) -> (ImportTable
 
         let name = map_file_offset(file, fields.name_rva)
             .and_then(|name_offset| cstr_ref(data, name_offset, limits.max_string_len));
-        let thunks = parse_thunks(data, file, fields.thunk_rva(), limits, &mut diagnostics);
+        let thunks = parse_thunks(
+            data,
+            file,
+            fields.thunk_rva(),
+            limits,
+            width,
+            &mut budget,
+            &mut diagnostics,
+        );
         table.descriptors.push(ImportDescriptor {
             index,
             offset,
@@ -261,6 +274,8 @@ fn parse_thunks(
     file: &PeFile,
     rva: u32,
     limits: &Limits,
+    width: usize,
+    budget: &mut ThunkBudget,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> ThunkTable {
     let mut table = ThunkTable {
@@ -275,7 +290,6 @@ fn parse_thunks(
     };
     table.offset = Some(start);
 
-    let width = thunk_width(file);
     let mut offset = start;
     for index in 0..limits.max_thunks_per_import {
         let Some(value) = read_thunk(data, offset, width) else {
@@ -286,9 +300,20 @@ fn parse_thunks(
             table.terminated = true;
             break;
         }
+        // The terminator above is checked first, so an array that ends exactly
+        // when the file-wide budget runs out is still reported as terminated.
+        if budget.remaining == 0 {
+            table.truncated = true;
+            if !budget.reported {
+                budget.reported = true;
+                diagnostics.push(limit_diagnostic(offset, "import thunk total", budget.total));
+            }
+            break;
+        }
         table.thunks.push(import_thunk(
             data, file, index, offset, value, width, limits,
         ));
+        budget.remaining = budget.remaining.saturating_sub(1);
         offset = offset.saturating_add(width as u64);
     }
     if !table.terminated && !table.truncated {
@@ -301,6 +326,34 @@ fn parse_thunks(
     }
 
     table
+}
+
+/// How many thunk entries the whole import directory may still read.
+///
+/// A thunk occupies `width` bytes, so the file holds at most `len / width`
+/// distinct entries. The cap is shared by every descriptor on purpose: a
+/// hostile image can point thousands of descriptors at one array, which would
+/// otherwise multiply the model (and its memory) by the descriptor count. The
+/// shared budget keeps the table proportional to the file, and the first
+/// descriptor that exceeds it ends the reading with a single diagnostic.
+struct ThunkBudget {
+    /// Entries that may still be read.
+    remaining: usize,
+    /// Upper bound, kept for the diagnostic message.
+    total: usize,
+    /// `true` once the diagnostic has been reported.
+    reported: bool,
+}
+
+impl ThunkBudget {
+    fn new(data_len: usize, width: usize) -> Self {
+        let total = (data_len / width.max(1)).max(1);
+        Self {
+            remaining: total,
+            total,
+            reported: false,
+        }
+    }
 }
 
 /// Builds one thunk from its raw value.
@@ -773,6 +826,60 @@ mod tests {
             .bytes(b"abc"),
             None
         );
+    }
+
+    #[test]
+    fn descriptors_that_share_one_thunk_array_stop_at_the_file_budget() {
+        let mut builder = PeBuilder::pe32();
+        // Nine descriptors so that the tenth (all-zero) entry is still inside
+        // the declared size and the chain terminates normally.
+        set_import_directory(&mut builder, 0x1000, 9 * IMPORT_DESCRIPTOR_SIZE as u32);
+        let shared_thunk_rva = 0x10C0;
+        for index in 0..8 {
+            write_descriptor(
+                &mut builder,
+                RAW + index * IMPORT_DESCRIPTOR_SIZE,
+                shared_thunk_rva,
+                0,
+                shared_thunk_rva,
+            );
+        }
+        // One 64-entry array, no terminator inside the budget: every value is
+        // nonzero and points at an unmapped RVA, so the point is the count.
+        for index in 0..64 {
+            assert!(builder.patch_bytes(RAW + 0xC0 + index * 4, &0x5000u32.to_le_bytes()));
+        }
+
+        let bytes = builder.into_bytes();
+        let file = PeFile::parse(&bytes, &Limits::default());
+
+        // The file is 0x400 bytes and a thunk is 4 bytes: 256 entries in all.
+        let read: usize = file
+            .imports
+            .descriptors
+            .iter()
+            .map(|descriptor| descriptor.thunks.thunks.len())
+            .sum();
+        assert_eq!(read, 256, "{:?}", file.diagnostics);
+
+        assert_eq!(file.imports.descriptors.len(), 8);
+        assert!(file.imports.descriptors[3].thunks.terminated);
+        assert_eq!(file.imports.descriptors[3].thunks.thunks.len(), 64);
+
+        // The fifth descriptor sees a real, nonzero thunk but no budget left:
+        // the table stops instead of copying the shared array again.
+        let stopped = &file.imports.descriptors[4];
+        assert!(stopped.thunks.truncated);
+        assert!(!stopped.thunks.terminated);
+        assert!(stopped.thunks.thunks.is_empty());
+
+        // One diagnostic for the whole table, not one per descriptor.
+        let limits = file
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code() == crate::codes::LIMIT_EXCEEDED)
+            .count();
+        assert_eq!(limits, 1, "{:?}", file.diagnostics);
     }
 
     /// Overwrites only the `OriginalFirstThunk` and `FirstThunk` fields.
