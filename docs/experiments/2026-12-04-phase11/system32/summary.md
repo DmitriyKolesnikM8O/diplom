@@ -3,9 +3,9 @@
 - dataset: `system32`
 - directory: `C:\Windows\System32`
 - date (UTC): 2026-12-04
-- files: 1000
+- files: 1000 of 4177 PE file(s)
 - bytes: 493785000 (470.91 MiB)
-- wall time: 391.26 s (2.6 files/s, 1.2 MiB/s)
+- wall time: 270.06 s (3.7 files/s, 1.7 MiB/s)
 - panics: 0
 
 ## Parse status
@@ -46,10 +46,10 @@ Structural findings outside the documented allowlist: 0 file(s), 0.00%.
 ## Differential parser (goblin)
 
 - goblin parsed: 1000, rejected: 0, panicked: 0
-- agreement on shared parses: format 1000/1000 (100.0%), section count 1000/1000 (100.0%), entry point 1000/1000 (100.0%), image base 1000/1000 (100.0%)
+- agreement on values both parsers reported: format 1000/1000 (100.0%), section count 1000/1000 (100.0%), entry point 1000/1000 (100.0%), image base 1000/1000 (100.0%)
 
 ## Time per file
 
 | median | p95 | max |
 |---|---|---|
-| 114.39 ms | 1414.44 ms | 13445.28 ms |
+| 75.67 ms | 890.01 ms | 8751.69 ms |

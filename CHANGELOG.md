@@ -105,7 +105,7 @@
 - `cargo xtask corpus fetch|status` и `corpus/corkami.toml`: Corkami пиннится коммитом `6d277c8`, манифест хранит 69 файлов — 54 с ожиданиями (58 пар «файл → правило») и 15 контролей с `note`; checkout в `corpus/corkami` не попадает в репозиторий.
 - `cargo xtask experiment --dataset corkami|system32|all`: страйд-выборка, `raw.jsonl`, `summary.csv`, `rules.csv`, `environment.json`, `summary.md`; recall по файлам и по парам «файл → правило», FP по общему allowlist, сверка с `goblin` в дочернем процессе (`xtask goblin-worker`), потому что `catch_unwind` не переживает abort.
 - `peaudit_core::analysis::calibration` — единый список задокументированных находок на системных образах: корпусный тест и `xtask` считают FP одинаково и больше не расходятся.
-- `docs/experiments/2026-12-04-phase11/README.md` и `tables.md` — воспроизведение одной командой, состав корпусов, recall 54/54 (58/58), структурные FP 0.00% на 1000 файлах System32, дифференциал с `goblin`, разбор контролей и ограничения.
+- `docs/experiments/2026-12-04-phase11/README.md` и `tables.md` — воспроизведение одной командой, состав корпусов, recall 53/53 проверенных файлов (57/57 пар), структурные FP 0.00% на 1000 файлах System32, дифференциал с `goblin`, разбор контролей и ограничения. Один файл Corkami (`no_dd64.exe`) заблокирован антивирусом хоста и исключён из знаменателя вместе с явным перечислением в `summary.md`.
 
 ### Fixed
 
