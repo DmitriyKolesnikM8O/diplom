@@ -173,11 +173,11 @@ impl Rule for TreeBounds {
         let mut first_outside: Option<&ResourceData> = None;
         for node in &tree.nodes {
             for entry in node.leaves() {
-                if let Some(data) = leaf_data(entry) {
-                    if data.outside_file {
-                        outside = outside.saturating_add(1);
-                        first_outside = first_outside.or(Some(data));
-                    }
+                if let Some(data) = leaf_data(entry)
+                    && data.outside_file
+                {
+                    outside = outside.saturating_add(1);
+                    first_outside = first_outside.or(Some(data));
                 }
             }
         }

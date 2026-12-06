@@ -247,7 +247,7 @@ fn find_dans(data: &[u8], rich_offset: usize, key: u32) -> Option<usize> {
 /// entries, checks the masked zero signature, and accepts the start whose
 /// checksum equals the key.
 fn recover_zeroed_dans(data: &[u8], rich_offset: usize, key: u32) -> Option<usize> {
-    if rich_offset % 8 != 0 || rich_offset < dos::DOS_HEADER_SIZE + DANS_BLOCK_SIZE {
+    if !rich_offset.is_multiple_of(8) || rich_offset < dos::DOS_HEADER_SIZE + DANS_BLOCK_SIZE {
         return None;
     }
 

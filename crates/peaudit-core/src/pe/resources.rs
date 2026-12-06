@@ -406,10 +406,10 @@ impl Builder<'_> {
                 .nodes
                 .get_mut(node_index)
                 .and_then(|node| node.entries.get_mut(entry_index));
-            if let Some(entry) = entry {
-                if let ResourceTarget::Directory { node, .. } = &mut entry.target {
-                    *node = Some(child);
-                }
+            if let Some(entry) = entry
+                && let ResourceTarget::Directory { node, .. } = &mut entry.target
+            {
+                *node = Some(child);
             }
         }
         self.path.pop();

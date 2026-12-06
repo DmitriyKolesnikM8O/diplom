@@ -193,10 +193,10 @@ impl PeFile {
     /// The result never depends on the file length; see the module docs.
     #[must_use]
     pub fn map_rva(&self, rva: u32, strategy: RvaStrategy) -> RvaMapping {
-        if let Some(optional) = self.optional {
-            if u64::from(rva) < u64::from(optional.size_of_headers) {
-                return RvaMapping::FileOffset(u64::from(rva));
-            }
+        if let Some(optional) = self.optional
+            && u64::from(rva) < u64::from(optional.size_of_headers)
+        {
+            return RvaMapping::FileOffset(u64::from(rva));
         }
 
         for section in &self.sections {
@@ -246,10 +246,10 @@ impl PeFile {
     /// Returns [`None`] if no structure covers the offset.
     #[must_use]
     pub fn offset_to_rva(&self, offset: u64) -> Option<u32> {
-        if let Some(optional) = self.optional {
-            if offset < u64::from(optional.size_of_headers) {
-                return u32::try_from(offset).ok();
-            }
+        if let Some(optional) = self.optional
+            && offset < u64::from(optional.size_of_headers)
+        {
+            return u32::try_from(offset).ok();
         }
 
         for section in &self.sections {

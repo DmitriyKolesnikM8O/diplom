@@ -46,22 +46,16 @@ pub fn compute_checksum(data: &[u8], checksum_field: Option<usize>) -> u32 {
     // wrapping for any input this analyzer accepts, so the fold below is the
     // only reduction.
     let mut sum: u128 = 0;
-    let mut chunks = data.chunks_exact(8);
-    for chunk in &mut chunks {
-        let Ok(word) = <[u8; 8]>::try_from(chunk) else {
-            break;
-        };
-        sum += u128::from(u64::from_le_bytes(word));
+    let (chunks, rest) = data.as_chunks::<8>();
+    for chunk in chunks {
+        sum += u128::from(u64::from_le_bytes(*chunk));
     }
 
-    let mut words = chunks.remainder().chunks_exact(2);
-    for chunk in &mut words {
-        let Ok(word) = <[u8; 2]>::try_from(chunk) else {
-            break;
-        };
-        sum += u128::from(u16::from_le_bytes(word));
+    let (words, tail) = rest.as_chunks::<2>();
+    for word in words {
+        sum += u128::from(u16::from_le_bytes(*word));
     }
-    if let Some(&byte) = words.remainder().first() {
+    if let Some(&byte) = tail.first() {
         sum += u128::from(byte);
     }
 

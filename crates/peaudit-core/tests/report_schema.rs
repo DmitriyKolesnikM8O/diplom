@@ -245,22 +245,22 @@ fn validate(value: &Value, schema: &Value, root: &Value, path: &str) -> Result<(
         }
     }
 
-    if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
-        if !allowed.iter().any(|allowed| allowed == value) {
-            return Err(format!("{path}: {value} is not one of {allowed:?}"));
-        }
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+        && !allowed.iter().any(|candidate| candidate == value)
+    {
+        return Err(format!("{path}: {value} is not one of {allowed:?}"));
     }
 
     if let Some(number) = value.as_f64() {
-        if let Some(minimum) = schema.get("minimum").and_then(Value::as_f64) {
-            if number < minimum {
-                return Err(format!("{path}: {number} is below {minimum}"));
-            }
+        if let Some(minimum) = schema.get("minimum").and_then(Value::as_f64)
+            && number < minimum
+        {
+            return Err(format!("{path}: {number} is below {minimum}"));
         }
-        if let Some(maximum) = schema.get("maximum").and_then(Value::as_f64) {
-            if number > maximum {
-                return Err(format!("{path}: {number} is above {maximum}"));
-            }
+        if let Some(maximum) = schema.get("maximum").and_then(Value::as_f64)
+            && number > maximum
+        {
+            return Err(format!("{path}: {number} is above {maximum}"));
         }
     }
 
@@ -289,10 +289,10 @@ fn validate(value: &Value, schema: &Value, root: &Value, path: &str) -> Result<(
             }
         }
         Value::Array(items) => {
-            if let Some(minimum) = schema.get("minItems").and_then(Value::as_u64) {
-                if (items.len() as u64) < minimum {
-                    return Err(format!("{path}: fewer than {minimum} items"));
-                }
+            if let Some(minimum) = schema.get("minItems").and_then(Value::as_u64)
+                && (items.len() as u64) < minimum
+            {
+                return Err(format!("{path}: fewer than {minimum} items"));
             }
             if let Some(item_schema) = schema.get("items") {
                 for (index, item) in items.iter().enumerate() {

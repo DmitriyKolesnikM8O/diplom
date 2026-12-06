@@ -82,10 +82,10 @@ pub fn load_manifest() -> Result<Manifest, Box<dyn std::error::Error>> {
                 return Err(format!("`{name}` expects unregistered rule `{id}`").into());
             }
         }
-        if let Some(status) = &case.status {
-            if !matches!(status.as_str(), "failed" | "partial" | "complete") {
-                return Err(format!("`{name}` has unknown status `{status}`").into());
-            }
+        if let Some(status) = &case.status
+            && !matches!(status.as_str(), "failed" | "partial" | "complete")
+        {
+            return Err(format!("`{name}` has unknown status `{status}`").into());
         }
     }
 

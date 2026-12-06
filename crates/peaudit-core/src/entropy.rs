@@ -659,12 +659,11 @@ mod tests {
                     "offset {offset}: incremental {incremental} vs direct {direct}"
                 );
 
-                if offset + window < len {
-                    if let (Some(outgoing), Some(incoming)) =
+                if offset + window < len
+                    && let (Some(outgoing), Some(incoming)) =
                         (data.get(offset), data.get(offset + window))
-                    {
-                        window_state.step(*outgoing, *incoming);
-                    }
+                {
+                    window_state.step(*outgoing, *incoming);
                 }
             }
         }

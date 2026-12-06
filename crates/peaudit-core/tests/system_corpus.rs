@@ -270,10 +270,10 @@ fn system_corpus_parses_without_errors() {
         total_directories += file.directories.len();
 
         let derived = Derived::compute(&bytes, &file, &limits);
-        if let Some(headers) = derived.headers_size {
-            if !headers.covers_headers() {
-                header_mismatches += 1;
-            }
+        if let Some(headers) = derived.headers_size
+            && !headers.covers_headers()
+        {
+            header_mismatches += 1;
         }
         if derived.image_size.and_then(|image| image.is_consistent()) == Some(false) {
             image_mismatches += 1;

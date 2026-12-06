@@ -718,7 +718,8 @@ let bytes = PeBuilder::pe32()
 - Шаги: checkout → toolchain (1.99.1, синхронизирован с `rust-toolchain.toml`; rustfmt + clippy) → cache → fmt → clippy →
   test → doc → build release.
 - Отдельные job'ы:
-  - `msrv` — `cargo check` на 1.85.0, чтобы заявленный `rust-version` проверялся;
+  - `msrv` — `cargo check` на 1.88.0, чтобы заявленный `rust-version` проверялся
+    (порог поднят с 1.85 в фазе 12: `sha2` 0.11.3 требует не ниже 1.88);
   - `check-32bit` — `cargo check --target i686-unknown-linux-gnu`, чтобы код не
     полагался на 64-битный `usize`;
   - `deny` — `cargo-deny check` (лицензии, уязвимости RUSTSEC, источники, дубликаты);
@@ -763,7 +764,7 @@ members = ["crates/peaudit-core", "crates/peaudit-cli", "crates/peaudit-ffi", "x
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/DmitriyKolesnikM8O/diplom"
 
@@ -901,7 +902,7 @@ indexing_slicing = "warn"
 - [x] бенчмарк хэшей на 10 МБ — есть базовое число и политика «SHA-256 по умолчанию»;
 - [x] safety-лимиты отделены от порогов спецификации (`spec.rs`);
 - [x] реестр кодов диагностики с проверкой формата;
-- [x] CI проверяет MSRV 1.85, 32-битную цель и `cargo-deny`.
+- [x] CI проверяет MSRV 1.88, 32-битную цель и `cargo-deny`.
 
 **Проверка:** `cargo test -p peaudit-core bytes entropy`.
 

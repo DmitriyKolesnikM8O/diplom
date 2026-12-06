@@ -469,7 +469,7 @@ impl Parser<'_> {
                     .at(offset)
                     .caused_by(error),
             );
-        } else if pe_offset % 4 != 0 {
+        } else if !pe_offset.is_multiple_of(4) {
             self.file
                 .diagnostics
                 .push(Diagnostic::info(codes::DOS_PE_OFFSET_UNALIGNED).at(offset));
