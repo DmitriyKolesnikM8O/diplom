@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="400" viewBox="0 0 760 400" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="760" height="400" fill="#ffffff"/>
+
+  <!-- grid -->
+  <g stroke="#e3e6ea" stroke-width="1">
+    <line x1="70" y1="330" x2="730" y2="330"/>
+    <line x1="70" y1="267.5" x2="730" y2="267.5"/>
+    <line x1="70" y1="205" x2="730" y2="205"/>
+    <line x1="70" y1="142.5" x2="730" y2="142.5"/>
+    <line x1="70" y1="80" x2="730" y2="80"/>
+  </g>
+
+  <!-- y labels -->
+  <g fill="#5b6570" font-size="12" text-anchor="end">
+    <text x="60" y="334">0</text>
+    <text x="60" y="271.5">50</text>
+    <text x="60" y="209">100</text>
+    <text x="60" y="146.5">150</text>
+    <text x="60" y="84">200</text>
+  </g>
+  <text x="18" y="205" fill="#5b6570" font-size="12" transform="rotate(-90 18 205)" text-anchor="middle">МБ/с</text>
+
+  <!-- x labels -->
+  <g fill="#5b6570" font-size="12" text-anchor="middle">
+    <text x="70" y="350">1 КиБ</text>
+    <text x="333" y="350">100 КиБ</text>
+    <text x="467" y="350">1 МБ</text>
+    <text x="598" y="350">10 МБ</text>
+    <text x="726" y="350">100 МБ</text>
+  </g>
+  <text x="400" y="378" fill="#5b6570" font-size="12" text-anchor="middle">размер входа (логарифмическая шкала)</text>
+
+  <!-- before/after at 100 MiB -->
+  <line x1="730" y1="330" x2="730" y2="234.5" stroke="#b9c0c8" stroke-width="1.5"/>
+  <circle cx="730" cy="234.5" r="4" fill="#ffffff" stroke="#8a949e" stroke-width="2"/>
+  <text x="716" y="228" fill="#6b747d" font-size="12" text-anchor="end">до исправления: 76 МБ/с</text>
+
+  <!-- series -->
+  <polyline points="70,273.4 333,214.6 467,181.5 598,218.2 730,46.1" fill="none" stroke="#2f6fd0" stroke-width="2.5" stroke-linejoin="round"/>
+
+  <!-- points -->
+  <g fill="#2f6fd0">
+    <circle cx="70" cy="273.4" r="4.5"/>
+    <circle cx="333" cy="214.6" r="4.5"/>
+    <circle cx="467" cy="181.5" r="4.5"/>
+    <circle cx="598" cy="218.2" r="4.5"/>
+    <circle cx="730" cy="46.1" r="4.5"/>
+  </g>
+
+  <!-- value labels -->
+  <g fill="#2f6fd0" font-size="12">
+    <text x="80" y="268">45</text>
+    <text x="333" y="206" text-anchor="middle">92</text>
+    <text x="467" y="173" text-anchor="middle">119</text>
+    <text x="598" y="210" text-anchor="middle">89</text>
+    <text x="726" y="38" text-anchor="end">227</text>
+  </g>
+</svg>
