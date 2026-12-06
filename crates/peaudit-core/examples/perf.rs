@@ -1,7 +1,6 @@
 // A counting global allocator is the only way to measure the analyzer's heap use
-// without changing the library. The `unsafe` is confined to forwarding the two
-// allocator methods below; the analyzer crate itself still forbids unsafe code.
-#![allow(unsafe_code)]
+// without changing the library. The `unsafe` is confined to the two allocator
+// methods below; the analyzer crate itself still forbids unsafe code.
 
 //! Measures peak heap use and allocation counts per analysis stage.
 //!
@@ -29,6 +28,7 @@ static TRACKING: AtomicBool = AtomicBool::new(false);
 
 // SAFETY: both methods forward to `System` unchanged and only add atomic
 // bookkeeping around the call. No pointer is created or invalidated here.
+#[allow(unsafe_code)]
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: `layout` is forwarded from the caller unchanged.
@@ -67,7 +67,7 @@ fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
     }
 }
 
-fn image_with_section(size: usize) -> Vec<u8> {
+fn image_with_section(size: usize, mut fill: impl FnMut() -> u8) -> Vec<u8> {
     let builder = PeBuilder::pe32();
     let optional_offset = builder.optional_offset();
     let sections_offset = builder.sections_offset();
@@ -76,6 +76,11 @@ fn image_with_section(size: usize) -> Vec<u8> {
     let target = align_up(size.max(HEADERS_SIZE + FILE_ALIGNMENT), FILE_ALIGNMENT);
     bytes.resize(target, 0);
     let raw_size = target - HEADERS_SIZE;
+    if let Some(section) = bytes.get_mut(HEADERS_SIZE..) {
+        for byte in section {
+            *byte = fill();
+        }
+    }
 
     let image_size = align_up(SECTION_RVA + raw_size, 0x1000);
     write_u32(
@@ -96,6 +101,28 @@ fn image_with_section(size: usize) -> Vec<u8> {
     bytes
 }
 
+/// Deterministic byte stream, matching the benchmark fixture.
+struct Lcg(u64);
+
+impl Lcg {
+    fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    fn byte(&mut self) -> u8 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as u8
+    }
+}
+
+fn random_image(size: usize) -> Vec<u8> {
+    let mut lcg = Lcg::new(0x5EED_1234);
+    image_with_section(size, || lcg.byte())
+}
+
 fn reset() {
     CURRENT.store(0, Ordering::Relaxed);
     PEAK.store(0, Ordering::Relaxed);
@@ -112,7 +139,7 @@ fn memory(label: &str, size: usize) {
     // file buffer a CLI run holds in memory as well as the model and the report.
     reset();
     TRACKING.store(true, Ordering::Relaxed);
-    let data = image_with_section(size);
+    let data = random_image(size);
     let report = analyze(&data, &options);
     let peak = PEAK.load(Ordering::Relaxed);
     let allocations = ALLOCATIONS.load(Ordering::Relaxed);
@@ -130,7 +157,7 @@ fn memory(label: &str, size: usize) {
 }
 
 fn time_stage(label: &str, size: usize) {
-    let data = image_with_section(size);
+    let data = random_image(size);
     let options = AnalysisOptions {
         hashes: HashSelection::NONE,
         ..AnalysisOptions::default()
@@ -186,7 +213,7 @@ fn main() {
         "{:>8} {:>9} {:>9} {:>9} {:>9} {:>9} {:>7}",
         "size", "parse", "derived", "analyze", "checksum", "shannon", "MB/s"
     );
-    for size in [1 << 10, 100 * 1024, 1 << 20, 10 << 20] {
+    for size in [1 << 10, 100 * 1024, 1 << 20, 10 << 20, 100 << 20] {
         time_stage(&size.to_string(), size);
     }
 

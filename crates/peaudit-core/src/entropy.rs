@@ -229,7 +229,7 @@ impl EntropyProfile {
 /// bookkeeping, and overlapping section headers are exactly the malformed case
 /// where the simpler two-pass answer is cheap enough.
 #[must_use]
-pub fn profile_with_regions(
+pub(crate) fn profile_with_regions(
     data: &[u8],
     window_size: usize,
     threshold: f64,

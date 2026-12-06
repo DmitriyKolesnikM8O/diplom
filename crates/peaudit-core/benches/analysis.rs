@@ -156,7 +156,8 @@ fn bench_parse(c: &mut Criterion) {
     let mut group = c.benchmark_group("parse");
     for size in [1 << 10, 100 * 1024, 1 << 20, 10 << 20] {
         let data = image_with_section(size, || 0);
-        group.throughput(Throughput::Bytes(data.len() as u64));
+        // No `Throughput`: `PeFile::parse` reads headers and the section table,
+        // not the section contents, so bytes-per-second would be misleading.
         group.bench_with_input(BenchmarkId::from_parameter(size), &data, |b, data| {
             b.iter(|| PeFile::parse(black_box(data), &Limits::default()));
         });
@@ -171,7 +172,10 @@ fn bench_analyze(c: &mut Criterion) {
     };
     let mut group = c.benchmark_group("analyze");
     for size in [1 << 10, 100 * 1024, 1 << 20, 10 << 20] {
-        let data = image_with_section(size, || 0);
+        // Random contents, not zeros: a zero section exercises the sliding
+        // window's early return and a serial counter in `shannon_entropy`, both
+        // of which a packed or encrypted section would not.
+        let data = random_image(size);
         group.throughput(Throughput::Bytes(data.len() as u64));
         group.bench_with_input(BenchmarkId::from_parameter(size), &data, |b, data| {
             b.iter(|| analyze(black_box(data), &options));

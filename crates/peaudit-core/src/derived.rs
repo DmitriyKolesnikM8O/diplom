@@ -33,6 +33,10 @@ use crate::pe::{ChecksumInfo, DataRegion, OverlayInfo, PeFile, SectionHeader};
 /// would turn a triage run into a benchmark. The prefix is enough to find a
 /// payload appended to a real image; a file larger than this is already
 /// reported by its overall entropy.
+///
+/// The same prefix bounds the per-section code windows: a section that crosses
+/// the cap is measured only up to it, so one huge `.text` cannot make the pass
+/// cost more than the global profile (see ADR-0008).
 pub const MAX_WINDOW_SCAN: usize = 16 * 1024 * 1024;
 
 /// The already parsed model, plus the values computed from it.
@@ -101,8 +105,8 @@ impl Derived {
         let window_size = limits.max_entropy_window;
         // One scan answers both questions — the file-wide profile and the best
         // window per executable section — when the section ranges allow it.
-        // Overlapping or out-of-prefix ranges fall back to two passes, where the
-        // budget already makes the second pass cheap.
+        // Overlapping ranges (malformed headers) fall back to two passes; both
+        // paths clip to `scanned`, so a huge `.text` cannot outrun the cap.
         let (window_entropy, code_window) =
             match code_regions(data, file, scanned.len(), &mut code_budget) {
                 Some(regions) => {
@@ -118,7 +122,13 @@ impl Derived {
                     let mut fallback_budget = ScanBudget::new(data.len());
                     (
                         EntropyProfile::compute(scanned, window_size, WINDOW_SPIKE_THRESHOLD),
-                        measure_code_window(data, file, window_size, &mut fallback_budget),
+                        measure_code_window(
+                            data,
+                            file,
+                            window_size,
+                            scanned.len(),
+                            &mut fallback_budget,
+                        ),
                     )
                 }
             };
@@ -308,6 +318,30 @@ fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> Option<&'a [u8]
         .and_then(|(start, size)| data.get(start..start.saturating_add(size)))
 }
 
+/// Executable bytes that may be scanned for a window.
+///
+/// Returns the file offset and the slice, clipped to the `scanned_len` prefix
+/// and to the shared [`ScanBudget`]. Both the combined pass and the per-section
+/// fallback use this helper, so they measure exactly the same bytes; clipping
+/// to the prefix also keeps the window pass bounded by [`MAX_WINDOW_SCAN`] even
+/// when one `.text` section is larger than the whole cap.
+fn window_section<'a>(
+    data: &'a [u8],
+    section: &SectionHeader,
+    scanned_len: usize,
+    budget: &mut ScanBudget,
+) -> Option<(usize, &'a [u8])> {
+    let start = usize::try_from(u64::from(section.pointer_to_raw_data)).ok()?;
+    let bytes = section_bytes(data, section)?;
+    let available = scanned_len.saturating_sub(start).min(bytes.len());
+    let granted = budget.take(available);
+    if granted == 0 {
+        return None;
+    }
+    let scanned = bytes.get(..granted)?;
+    Some((start, scanned))
+}
+
 /// Highest-entropy window across the executable sections.
 ///
 /// Sections are measured one by one: concatenating them would invent windows
@@ -318,6 +352,7 @@ fn measure_code_window(
     data: &[u8],
     file: &PeFile,
     window_size: usize,
+    scanned_len: usize,
     budget: &mut ScanBudget,
 ) -> Option<CodeWindow> {
     if window_size == 0 {
@@ -329,21 +364,16 @@ fn measure_code_window(
         if section.characteristics & section::SCN_MEM_EXECUTE == 0 {
             continue;
         }
-        let Some(bytes) = section_bytes(data, section) else {
-            continue;
-        };
-        let granted = budget.take(bytes.len());
-        let Some(scanned) = bytes.get(..granted) else {
+        let Some((start, scanned)) = window_section(data, section, scanned_len, budget) else {
             continue;
         };
         let Some(measured) = max_window(scanned, window_size) else {
             continue;
         };
 
-        let offset = u64::from(section.pointer_to_raw_data).saturating_add(measured.offset as u64);
         let candidate = CodeWindow {
             section: index,
-            offset,
+            offset: (start as u64).saturating_add(measured.offset as u64),
             entropy: measured.entropy,
         };
         if best.is_none_or(|current| candidate.entropy > current.entropy) {
@@ -356,14 +386,11 @@ fn measure_code_window(
 
 /// Executable section ranges that one entropy scan can measure together.
 ///
-/// Returns [`None`] when a single scan cannot answer for every section: the
-/// ranges overlap, one starts before the previous one ends, or one extends past
-/// `scanned_len` — the prefix the window profile covers. The caller then falls
-/// back to [`measure_code_window`], which measures each section on its own.
-///
-/// Ranges are clipped by `budget` in table order, exactly as the per-section
-/// pass does, so a malformed file that points many headers at the same bytes
-/// yields the same regions in both paths.
+/// Returns [`None`] when the ranges overlap: a single scan cannot attribute one
+/// window to several regions without extra bookkeeping, so the caller falls
+/// back to [`measure_code_window`]. Ranges are clipped by `scanned_len` and by
+/// `budget` in table order, exactly as the fallback does, so both paths measure
+/// the same bytes.
 fn code_regions(
     data: &[u8],
     file: &PeFile,
@@ -375,18 +402,10 @@ fn code_regions(
         if section.characteristics & section::SCN_MEM_EXECUTE == 0 {
             continue;
         }
-        let Some(bytes) = section_bytes(data, section) else {
+        let Some((start, scanned)) = window_section(data, section, scanned_len, budget) else {
             continue;
         };
-        let granted = budget.take(bytes.len());
-        if granted == 0 {
-            continue;
-        }
-        let start = usize::try_from(u64::from(section.pointer_to_raw_data)).ok()?;
-        let end = start.checked_add(granted)?;
-        if end > scanned_len {
-            return None;
-        }
+        let end = start.checked_add(scanned.len())?;
         regions.push((start, end, index));
     }
 
@@ -406,9 +425,9 @@ fn code_regions(
 
 /// Picks the highest-entropy window across the measured regions.
 ///
-/// Ties keep the earlier section, matching [`measure_code_window`]: the section
-/// index and the offset must not depend on which of two equal windows the scan
-/// happened to visit first.
+/// Ties keep the earlier region in file order; the fallback keeps table order.
+/// Both are deterministic for a given file, and disjoint regions make an exact
+/// tie a corner case rather than a routine one.
 fn best_code_window(
     regions: &[(usize, usize, usize)],
     maxima: &[Option<WindowMax>],
@@ -562,7 +581,7 @@ fn align_up(value: u64, alignment: u32) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::Derived;
+    use super::{Derived, ScanBudget, code_regions};
     use crate::limits::Limits;
     use crate::pe::{PeFile, coff, optional, section};
     use crate::testutil::PeBuilder;
@@ -950,5 +969,118 @@ mod tests {
         assert!(derived.code_window.is_none());
         // The global profile still covers the whole file.
         assert_eq!(derived.window_entropy.window_size, 4096);
+    }
+
+    /// Adds an executable section header at `index` with the given raw range.
+    fn add_executable_section(builder: &mut PeBuilder, index: usize, pointer: u32, size: u32) {
+        assert!(builder.patch_u16(
+            builder.coff_offset() + coff::NUMBER_OF_SECTIONS_OFFSET,
+            u16::try_from(index + 1).expect("section count fits in u16"),
+        ));
+        write_raw(builder, index, pointer, size);
+        let entry = builder.sections_offset() + index * section::SECTION_HEADER_SIZE;
+        assert!(builder.patch_u32(
+            entry + section::CHARACTERISTICS_OFFSET,
+            section::SCN_MEM_EXECUTE | section::SCN_MEM_READ,
+        ));
+    }
+
+    #[test]
+    fn code_regions_sort_an_unsorted_section_table() {
+        let mut builder = PeBuilder::pe32();
+        // Section 0 starts later in the file than section 1.
+        add_executable_section(&mut builder, 0, 0x400, 0x100);
+        add_executable_section(&mut builder, 1, 0x200, 0x100);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x600, 0);
+        let file = PeFile::parse(&bytes, &Limits::default());
+
+        let mut budget = ScanBudget::new(bytes.len());
+        let regions =
+            code_regions(&bytes, &file, bytes.len(), &mut budget).expect("ranges are disjoint");
+
+        assert_eq!(regions, [(0x200, 0x300, 1), (0x400, 0x500, 0)]);
+    }
+
+    #[test]
+    fn overlapping_code_regions_use_the_fallback() {
+        let mut builder = PeBuilder::pe32();
+        add_executable_section(&mut builder, 0, 0x200, 0x2000);
+        add_executable_section(&mut builder, 1, 0x200, 0x2000);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x2200, 0);
+        let Some(raw) = bytes.get_mut(0x200..0x2200) else {
+            panic!("fixture has a raw section");
+        };
+        for (index, byte) in raw.iter_mut().enumerate() {
+            *byte = (index % 256) as u8;
+        }
+        let file = PeFile::parse(&bytes, &Limits::default());
+
+        let mut budget = ScanBudget::new(bytes.len());
+        assert!(code_regions(&bytes, &file, bytes.len(), &mut budget).is_none());
+
+        // The fallback still reports the first section on a tie, as before.
+        let derived = Derived::compute(&bytes, &file, &Limits::default());
+        let window = derived.code_window.expect("sections are executable");
+        assert_eq!(window.section, 0);
+        assert_eq!(window.offset, 0x200);
+    }
+
+    #[test]
+    fn code_regions_are_clipped_to_the_scanned_prefix() {
+        let mut builder = PeBuilder::pe32();
+        // The section is declared as 0x400 bytes, but only the first 0x200 of
+        // them lie inside the scanned prefix.
+        write_raw(&mut builder, 0, 0x200, 0x400);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x600, 0);
+        let file = PeFile::parse(&bytes, &Limits::default());
+
+        let mut budget = ScanBudget::new(bytes.len());
+        let regions = code_regions(&bytes, &file, 0x400, &mut budget).expect("one clipped region");
+
+        assert_eq!(regions, [(0x200, 0x400, 0)]);
+    }
+
+    #[test]
+    fn the_code_budget_stops_after_the_available_bytes() {
+        let mut builder = PeBuilder::pe32();
+        add_executable_section(&mut builder, 0, 0x200, 0x100);
+        add_executable_section(&mut builder, 1, 0x400, 0x100);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x600, 0);
+        let file = PeFile::parse(&bytes, &Limits::default());
+
+        let mut budget = ScanBudget::new(0x100);
+        let regions =
+            code_regions(&bytes, &file, bytes.len(), &mut budget).expect("ranges are disjoint");
+
+        // The second section is dropped: the pass already read one file's worth.
+        assert_eq!(regions, [(0x200, 0x300, 0)]);
+    }
+
+    #[test]
+    fn the_code_window_picks_the_best_of_several_executable_sections() {
+        let mut builder = PeBuilder::pe32();
+        add_executable_section(&mut builder, 0, 0x200, 0x2000);
+        add_executable_section(&mut builder, 1, 0x2200, 0x2000);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x4200, 0);
+        // Section 0 stays zero; section 1 is a full cycle, so its window is 8.
+        let Some(raw) = bytes.get_mut(0x2200..0x4200) else {
+            panic!("fixture has a raw section");
+        };
+        for (index, byte) in raw.iter_mut().enumerate() {
+            *byte = (index % 256) as u8;
+        }
+        let file = PeFile::parse(&bytes, &Limits::default());
+
+        let derived = Derived::compute(&bytes, &file, &Limits::default());
+        let window = derived.code_window.expect("sections are executable");
+
+        assert_eq!(window.section, 1);
+        assert_eq!(window.offset, 0x2200);
+        assert!((window.entropy - 8.0).abs() < 1e-9);
     }
 }
