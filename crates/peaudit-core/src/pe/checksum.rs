@@ -13,9 +13,9 @@
 //! - the `CheckSum` field is **masked to zero**, not skipped by word index, so a
 //!   field that is not four-byte aligned still behaves as the specification
 //!   says;
-//! - carries are folded as they accumulate, which is required only to keep the
-//!   intermediate value small; the result is the same as folding once at the
-//!   end;
+//! - carries are folded once at the end; the accumulator is 128-bit, so no sum
+//!   of 16-bit words or of packed 8-byte chunks can wrap. A 64-bit accumulator
+//!   would: `2^64 ≡ 1 (mod 65535)`, so every wrap would shift the residue;
 //! - the file length is added **after** the final fold and is not folded again.
 //!
 //! Only the comparison matters to the analyzer: Windows verifies the checksum
@@ -39,13 +39,19 @@ pub fn compute_checksum(data: &[u8], checksum_field: Option<usize>) -> u32 {
     // modulo 0xFFFF, because 2^16 ≡ 1 (mod 65535). Eight bytes can therefore be
     // folded in as one `u64` and reduced at the end, instead of masking the
     // checksum field and branching once per word.
-    let mut sum: u64 = 0;
+    //
+    // The accumulator must be wider than one chunk, and it must not be allowed
+    // to wrap: `2^64 ≡ 1 (mod 65535)`, so every `u64` overflow would change the
+    // residue by one. `u128` holds `len/8` chunks of at most `2^64` without
+    // wrapping for any input this analyzer accepts, so the fold below is the
+    // only reduction.
+    let mut sum: u128 = 0;
     let mut chunks = data.chunks_exact(8);
     for chunk in &mut chunks {
         let Ok(word) = <[u8; 8]>::try_from(chunk) else {
             break;
         };
-        sum = sum.wrapping_add(u64::from_le_bytes(word));
+        sum += u128::from(u64::from_le_bytes(word));
     }
 
     let mut words = chunks.remainder().chunks_exact(2);
@@ -53,10 +59,10 @@ pub fn compute_checksum(data: &[u8], checksum_field: Option<usize>) -> u32 {
         let Ok(word) = <[u8; 2]>::try_from(chunk) else {
             break;
         };
-        sum = sum.wrapping_add(u64::from(u16::from_le_bytes(word)));
+        sum += u128::from(u16::from_le_bytes(word));
     }
     if let Some(&byte) = words.remainder().first() {
-        sum = sum.wrapping_add(u64::from(byte));
+        sum += u128::from(byte);
     }
 
     // The field is masked, not skipped: a field that is not four-byte aligned
@@ -66,14 +72,14 @@ pub fn compute_checksum(data: &[u8], checksum_field: Option<usize>) -> u32 {
         for offset in start..start.saturating_add(CHECKSUM_FIELD_SIZE) {
             if let Some(&byte) = data.get(offset) {
                 let shift = (offset & 1) * 8;
-                sum = sum.wrapping_sub(u64::from(byte) << shift);
+                sum -= u128::from(byte) << shift;
             }
         }
     }
 
     // Fold the carries until the value fits in 16 bits. The loop runs at most a
     // few times even for a 512 MiB input.
-    while sum > u64::from(u16::MAX) {
+    while sum > u128::from(u16::MAX) {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
 
@@ -189,6 +195,64 @@ mod tests {
         let pe32plus = PeBuilder::pe32plus();
         let field = pe32plus.optional_offset() + optional::CHECKSUM_OFFSET;
         assert_eq!(compute_checksum(pe32plus.bytes(), Some(field)), 0x0000_36EF);
+    }
+
+    /// The algorithm written out word by word, as an oracle for the chunked
+    /// implementation: it has no accumulator trick to get wrong.
+    fn reference_checksum(data: &[u8], field: Option<usize>) -> u32 {
+        let mut words: Vec<u16> = data
+            .chunks(2)
+            .map(|chunk| match chunk {
+                [low, high] => u16::from_le_bytes([*low, *high]),
+                [low] => u16::from(*low),
+                _ => 0,
+            })
+            .collect();
+        if let Some(start) = field {
+            for offset in start..start.saturating_add(4) {
+                if data.get(offset).is_some() {
+                    let shift = (offset & 1) * 8;
+                    if let Some(word) = words.get_mut(offset / 2) {
+                        *word &= !(0x00FF_u16 << shift);
+                    }
+                }
+            }
+        }
+        let mut sum: u64 = words.iter().map(|&word| u64::from(word)).sum();
+        while sum > u64::from(u16::MAX) {
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        }
+        (sum as u32).saturating_add(u32::try_from(data.len()).unwrap_or(u32::MAX))
+    }
+
+    #[test]
+    fn dense_inputs_match_the_word_by_word_oracle() {
+        // The pinned Windows vectors are sparse fixtures: their bytes are mostly
+        // zero, so an accumulator that wraps still lands on the right residue.
+        // Dense input does not — this is the case the corpus regression hit.
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        for size in [0usize, 1, 2, 7, 8, 9, 1023, 4096, 64 * 1024] {
+            let mut data = vec![0_u8; size];
+            for byte in &mut data {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                *byte = (state >> 33) as u8;
+            }
+
+            assert_eq!(
+                compute_checksum(&data, None),
+                reference_checksum(&data, None),
+                "unmasked, size {size}"
+            );
+            for field in [size / 2, size / 2 + 1, size.saturating_sub(2)] {
+                assert_eq!(
+                    compute_checksum(&data, Some(field)),
+                    reference_checksum(&data, Some(field)),
+                    "masked at {field}, size {size}"
+                );
+            }
+        }
     }
 
     #[test]
