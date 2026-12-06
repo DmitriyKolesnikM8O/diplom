@@ -49,6 +49,9 @@ PE/COFF с partial parsing, RVA-маппинг, checksum, энтропия, over
 # все проверки: форматирование, clippy, тесты, документация
 cargo xtask ci
 
+# лицензии, уязвимости и источники (нужен cargo-deny; то же делает CI-job `deny`)
+cargo deny --all-features check
+
 # сборка
 cargo build --workspace --release
 ```
@@ -64,8 +67,10 @@ cargo xtask experiment --dataset all --limit 1000
 ```
 
 Результаты складываются в `docs/experiments/<date>/`; методика и цифры
-последнего прогона — в
-[`docs/experiments/2026-12-04-phase11/`](docs/experiments/2026-12-04-phase11/README.md).
+прогона фазы 11 — в
+[`docs/experiments/2026-12-04-phase11/`](docs/experiments/2026-12-04-phase11/README.md),
+контрольный перепрогон после оптимизаций — в
+[`docs/experiments/2026-12-06-phase12/regression.md`](docs/experiments/2026-12-06-phase12/regression.md).
 
 ## Использование
 
