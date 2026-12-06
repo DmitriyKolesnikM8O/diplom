@@ -35,33 +35,39 @@ const CHECKSUM_FIELD_SIZE: usize = 4;
 /// masked.
 #[must_use]
 pub fn compute_checksum(data: &[u8], checksum_field: Option<usize>) -> u32 {
-    // The field is masked, not skipped: a field that is not four-byte aligned
-    // covers one byte of each neighbouring word.
-    let field = checksum_field.map(|start| start..start.saturating_add(CHECKSUM_FIELD_SIZE));
-
+    // Summing 16-bit words modulo 0xFFFF is the same as summing the bytes
+    // modulo 0xFFFF, because 2^16 ≡ 1 (mod 65535). Eight bytes can therefore be
+    // folded in as one `u64` and reduced at the end, instead of masking the
+    // checksum field and branching once per word.
     let mut sum: u64 = 0;
-    let mut base = 0usize;
-    for chunk in data.chunks_exact(2) {
-        // `chunks_exact(2)` yields exactly two bytes, so the pattern cannot fail.
-        let &[lo, hi] = chunk else { break };
-        let mut bytes = [lo, hi];
-        if let Some(range) = &field {
-            if range.contains(&base) {
-                bytes[0] = 0;
-            }
-            if range.contains(&(base + 1)) {
-                bytes[1] = 0;
-            }
-        }
-        sum += u64::from(u16::from_le_bytes(bytes));
-        // Bounded by the buffer length, so the addition cannot overflow.
-        base += 2;
+    let mut chunks = data.chunks_exact(8);
+    for chunk in &mut chunks {
+        let Ok(word) = <[u8; 8]>::try_from(chunk) else {
+            break;
+        };
+        sum = sum.wrapping_add(u64::from_le_bytes(word));
     }
-    // An odd trailing byte is summed as a word with a zero high byte.
-    let tail = data.len() & !1;
-    if let Some(&byte) = data.get(tail) {
-        if !field.as_ref().is_some_and(|range| range.contains(&tail)) {
-            sum += u64::from(byte);
+
+    let mut words = chunks.remainder().chunks_exact(2);
+    for chunk in &mut words {
+        let Ok(word) = <[u8; 2]>::try_from(chunk) else {
+            break;
+        };
+        sum = sum.wrapping_add(u64::from(u16::from_le_bytes(word)));
+    }
+    if let Some(&byte) = words.remainder().first() {
+        sum = sum.wrapping_add(u64::from(byte));
+    }
+
+    // The field is masked, not skipped: a field that is not four-byte aligned
+    // covers one byte of each neighbouring word. Removing the byte from the
+    // sum is the same as zeroing it in its word.
+    if let Some(start) = checksum_field {
+        for offset in start..start.saturating_add(CHECKSUM_FIELD_SIZE) {
+            if let Some(&byte) = data.get(offset) {
+                let shift = (offset & 1) * 8;
+                sum = sum.wrapping_sub(u64::from(byte) << shift);
+            }
         }
     }
 

@@ -43,11 +43,12 @@ pub fn shannon_entropy(data: &[u8]) -> f64 {
         return 0.0;
     }
 
-    let mut counts = [0u64; 256];
+    // `u32` is enough for the 512 MiB the parser accepts, and a direct index is
+    // safe: a byte is always a valid index into 256 counters.
+    let mut counts = [0u32; 256];
+    #[allow(clippy::indexing_slicing)]
     for &byte in data {
-        if let Some(slot) = counts.get_mut(usize::from(byte)) {
-            *slot = slot.saturating_add(1);
-        }
+        counts[usize::from(byte)] += 1;
     }
 
     entropy_from_counts(&counts, data.len())
@@ -61,13 +62,12 @@ pub fn shannon_entropy(data: &[u8]) -> f64 {
 /// joined bytes without allocating them.
 #[must_use]
 pub fn shannon_entropy_regions(regions: &[&[u8]]) -> f64 {
-    let mut counts = [0u64; 256];
+    let mut counts = [0u32; 256];
     let mut len = 0usize;
     for region in regions {
+        #[allow(clippy::indexing_slicing)]
         for &byte in *region {
-            if let Some(slot) = counts.get_mut(usize::from(byte)) {
-                *slot = slot.saturating_add(1);
-            }
+            counts[usize::from(byte)] += 1;
         }
         len = len.saturating_add(region.len());
     }
@@ -119,20 +119,14 @@ pub fn max_window(data: &[u8], window_size: usize) -> Option<WindowMax> {
         windows,
     };
 
-    for offset in 1..windows {
-        let outgoing = data.get(offset.saturating_sub(1));
-        let incoming = data.get(offset.saturating_add(window_size).saturating_sub(1));
-        let (Some(&outgoing), Some(&incoming)) = (outgoing, incoming) else {
-            continue;
-        };
-
-        state.remove(outgoing);
-        state.add(incoming);
+    let incoming = data.get(window_size..).unwrap_or_default();
+    for (index, (&outgoing, &incoming)) in data.iter().zip(incoming).enumerate() {
+        state.step(outgoing, incoming);
 
         let entropy = state.entropy();
         if entropy > best.entropy {
             best.entropy = entropy;
-            best.offset = offset;
+            best.offset = index.saturating_add(1);
         }
     }
 
@@ -190,20 +184,14 @@ impl EntropyProfile {
         let mut max_window_offset = 0;
         let mut windows_above_threshold = usize::from(max_window >= threshold);
 
-        for offset in 1..windows {
-            let outgoing = data.get(offset.saturating_sub(1));
-            let incoming = data.get(offset.saturating_add(window_size).saturating_sub(1));
-            let (Some(&outgoing), Some(&incoming)) = (outgoing, incoming) else {
-                continue;
-            };
-
-            state.remove(outgoing);
-            state.add(incoming);
+        let incoming = data.get(window_size..).unwrap_or_default();
+        for (index, (&outgoing, &incoming)) in data.iter().zip(incoming).enumerate() {
+            state.step(outgoing, incoming);
 
             let entropy = state.entropy();
             if entropy > max_window {
                 max_window = entropy;
-                max_window_offset = offset;
+                max_window_offset = index.saturating_add(1);
             }
             if entropy >= threshold {
                 windows_above_threshold = windows_above_threshold.saturating_add(1);
@@ -228,6 +216,145 @@ impl EntropyProfile {
     }
 }
 
+/// Sliding-window profile plus the highest-entropy window inside each region.
+///
+/// `regions` are `[start, end)` ranges of `data`, sorted by start and
+/// non-overlapping. A window is charged to a region only when it lies entirely
+/// inside it, so the result for one region matches [`max_window`] over that
+/// slice. One scan produces both answers: the file-wide profile a global rule
+/// needs and the per-region maximum a code rule needs.
+///
+/// The caller must fall back to separate passes when regions overlap: a single
+/// scan cannot attribute one window to several regions without extra
+/// bookkeeping, and overlapping section headers are exactly the malformed case
+/// where the simpler two-pass answer is cheap enough.
+#[must_use]
+pub fn profile_with_regions(
+    data: &[u8],
+    window_size: usize,
+    threshold: f64,
+    regions: &[(usize, usize)],
+) -> (EntropyProfile, Vec<Option<WindowMax>>) {
+    let mut region_max = vec![None; regions.len()];
+
+    if window_size == 0 || data.len() < window_size {
+        return (
+            EntropyProfile {
+                overall: shannon_entropy(data),
+                max_window: 0.0,
+                max_window_offset: 0,
+                windows_above_threshold: 0,
+                windows: 0,
+                window_size,
+            },
+            region_max,
+        );
+    }
+
+    // The profile's `overall` is the entropy of the same bytes the window pass
+    // walks: the first window plus every byte that enters afterwards. Counting
+    // them here costs one increment per byte and saves a second full pass.
+    let mut totals = [0u32; 256];
+    let windows = data.len() - window_size + 1;
+    let mut state = WindowState::new(window_size);
+    if let Some(first) = data.get(..window_size) {
+        for &byte in first {
+            state.add(byte);
+            if let Some(slot) = totals.get_mut(usize::from(byte)) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+    }
+
+    let mut max_window = state.entropy();
+    let mut max_window_offset = 0;
+    let mut windows_above_threshold = usize::from(max_window >= threshold);
+    let mut cursor = 0usize;
+    record_region(
+        regions,
+        &mut region_max,
+        &mut cursor,
+        0,
+        window_size,
+        max_window,
+    );
+
+    let incoming = data.get(window_size..).unwrap_or_default();
+    for (index, (&outgoing, &incoming)) in data.iter().zip(incoming).enumerate() {
+        state.step(outgoing, incoming);
+        if let Some(slot) = totals.get_mut(usize::from(incoming)) {
+            *slot = slot.saturating_add(1);
+        }
+
+        let offset = index.saturating_add(1);
+        let entropy = state.entropy();
+        if entropy > max_window {
+            max_window = entropy;
+            max_window_offset = offset;
+        }
+        if entropy >= threshold {
+            windows_above_threshold = windows_above_threshold.saturating_add(1);
+        }
+        record_region(
+            regions,
+            &mut region_max,
+            &mut cursor,
+            offset,
+            window_size,
+            entropy,
+        );
+    }
+
+    (
+        EntropyProfile {
+            overall: entropy_from_counts(&totals, data.len()),
+            max_window,
+            max_window_offset,
+            windows_above_threshold,
+            windows,
+            window_size,
+        },
+        region_max,
+    )
+}
+
+/// Charges one window to the region that contains it, if any.
+fn record_region(
+    regions: &[(usize, usize)],
+    region_max: &mut [Option<WindowMax>],
+    cursor: &mut usize,
+    offset: usize,
+    window_size: usize,
+    entropy: f64,
+) {
+    // Regions are sorted and disjoint, so the cursor only moves forward: once a
+    // region ends, no later window can belong to it.
+    while let Some(&(_, end)) = regions.get(*cursor) {
+        if end <= offset {
+            *cursor = cursor.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    let Some(&(start, end)) = regions.get(*cursor) else {
+        return;
+    };
+    if start > offset || offset.saturating_add(window_size) > end {
+        return;
+    }
+    let Some(slot) = region_max.get_mut(*cursor) else {
+        return;
+    };
+    if slot.is_some_and(|best| best.entropy >= entropy) {
+        return;
+    }
+    *slot = Some(WindowMax {
+        entropy,
+        offset,
+        windows: end.saturating_sub(start).saturating_sub(window_size) + 1,
+    });
+}
+
 /// `c·log₂c`, with `0·log₂0` defined as `0`.
 fn count_log_count(count: u64) -> f64 {
     if count == 0 {
@@ -237,24 +364,29 @@ fn count_log_count(count: u64) -> f64 {
     count * count.log2()
 }
 
-fn entropy_from_counts(counts: &[u64; 256], len: usize) -> f64 {
+fn entropy_from_counts(counts: &[u32; 256], len: usize) -> f64 {
     let len_f = len as f64;
-    let sum: f64 = counts.iter().map(|&count| count_log_count(count)).sum();
+    let sum: f64 = counts
+        .iter()
+        .map(|&count| count_log_count(u64::from(count)))
+        .sum();
     (len_f.log2() - sum / len_f).clamp(0.0, 8.0)
 }
 
 /// Mutable state of one sliding window.
 ///
 /// `log2` dominates the cost of a window step, so for reasonable window sizes
-/// the values of `c·log₂c` and `log₂n` are precomputed into lookup tables.
-/// Larger windows fall back to computing logarithms directly instead of
-/// allocating an oversized table.
+/// the values of `c·log₂c` are precomputed into a lookup table. The window
+/// length is constant, so its logarithm and reciprocal are computed once: the
+/// per-byte step then costs two table lookups, two additions and one multiply.
 struct WindowState {
     counts: [u64; 256],
     sum: f64,
-    len: usize,
     log_counts: Option<Vec<f64>>,
-    log_lengths: Option<Vec<f64>>,
+    /// `log₂(window_size)`, constant for the whole pass.
+    log_len: f64,
+    /// `1 / window_size`, so the per-byte step avoids a division.
+    inv_len: f64,
 }
 
 /// Windows up to this size use lookup tables; the table costs 16 bytes per
@@ -263,24 +395,23 @@ const MAX_LOG_TABLE_SIZE: usize = 1 << 16;
 
 impl WindowState {
     fn new(window_size: usize) -> Self {
-        let (log_counts, log_lengths) = if window_size <= MAX_LOG_TABLE_SIZE {
-            let counts = (0..=window_size)
-                .map(|count| count_log_count(count as u64))
-                .collect();
-            let lengths = (0..=window_size)
-                .map(|len| if len == 0 { 0.0 } else { (len as f64).log2() })
-                .collect();
-            (Some(counts), Some(lengths))
+        let log_counts = if window_size <= MAX_LOG_TABLE_SIZE {
+            Some(
+                (0..=window_size)
+                    .map(|count| count_log_count(count as u64))
+                    .collect(),
+            )
         } else {
-            (None, None)
+            None
         };
+        let len = window_size.max(1) as f64;
 
         Self {
             counts: [0u64; 256],
             sum: 0.0,
-            len: 0,
             log_counts,
-            log_lengths,
+            log_len: len.log2(),
+            inv_len: 1.0 / len,
         }
     }
 
@@ -302,45 +433,51 @@ impl WindowState {
         }
     }
 
-    fn length_log(&self, len: usize) -> f64 {
-        match self.log_lengths.as_ref().and_then(|table| table.get(len)) {
-            Some(&value) => value,
-            None if len == 0 => 0.0,
-            None => (len as f64).log2(),
-        }
-    }
-
     fn add(&mut self, byte: u8) {
         let count = self.count(byte);
         self.sum += self.count_log(count.saturating_add(1)) - self.count_log(count);
         if let Some(slot) = self.counts.get_mut(usize::from(byte)) {
             *slot = slot.saturating_add(1);
         }
-        self.len = self.len.saturating_add(1);
     }
 
-    fn remove(&mut self, byte: u8) {
-        let count = self.count(byte);
-        let remaining = count.saturating_sub(1);
-        self.sum += self.count_log(remaining) - self.count_log(count);
-        if let Some(slot) = self.counts.get_mut(usize::from(byte)) {
-            *slot = remaining;
+    /// Slides the window by one byte.
+    ///
+    /// `sum` is a running total, so its dependency chain sets the speed of the
+    /// whole pass. Both deltas are therefore combined into one addition instead
+    /// of updating the total twice per byte.
+    fn step(&mut self, outgoing: u8, incoming: u8) {
+        if outgoing == incoming {
+            // The multiset of the window did not change, so neither did `sum`.
+            return;
         }
-        self.len = self.len.saturating_sub(1);
+
+        let out_count = self.count(outgoing);
+        let out_remaining = out_count.saturating_sub(1);
+        let in_count = self.count(incoming);
+        let delta = (self.count_log(out_remaining) - self.count_log(out_count))
+            + (self.count_log(in_count.saturating_add(1)) - self.count_log(in_count));
+        self.sum += delta;
+
+        if let Some(slot) = self.counts.get_mut(usize::from(outgoing)) {
+            *slot = out_remaining;
+        }
+        if let Some(slot) = self.counts.get_mut(usize::from(incoming)) {
+            *slot = in_count.saturating_add(1);
+        }
     }
 
     fn entropy(&self) -> f64 {
-        if self.len == 0 {
-            return 0.0;
-        }
-        let len = self.len as f64;
-        (self.length_log(self.len) - self.sum / len).clamp(0.0, 8.0)
+        (self.log_len - self.sum * self.inv_len).clamp(0.0, 8.0)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EntropyProfile, WindowState, shannon_entropy, shannon_entropy_regions};
+    use super::{
+        EntropyProfile, WindowState, max_window, profile_with_regions, shannon_entropy,
+        shannon_entropy_regions,
+    };
 
     const EPSILON: f64 = 1e-9;
 
@@ -526,8 +663,7 @@ mod tests {
                     if let (Some(outgoing), Some(incoming)) =
                         (data.get(offset), data.get(offset + window))
                     {
-                        window_state.remove(*outgoing);
-                        window_state.add(*incoming);
+                        window_state.step(*outgoing, *incoming);
                     }
                 }
             }
@@ -566,6 +702,51 @@ mod tests {
                 "profile {} vs direct {expected_max}",
                 profile.max_window
             );
+        }
+    }
+
+    #[test]
+    fn one_scan_matches_the_global_profile_and_per_region_maxima() {
+        let mut state = 0x1234_5678_9ABC_DEF0_u64;
+        for _ in 0..32 {
+            let len = 64 + (next_random(&mut state) % 512) as usize;
+            let window = 4 + (next_random(&mut state) % 40) as usize;
+            if window > len {
+                continue;
+            }
+
+            let mut data = vec![0u8; len];
+            for byte in &mut data {
+                *byte = (next_random(&mut state) & 0xFF) as u8;
+            }
+
+            // Two disjoint halves. A half shorter than the window simply yields
+            // no maximum, which the comparison below accepts on both sides.
+            let regions = [(0usize, len / 2), (len / 2, len)];
+
+            let (profile, maxima) = profile_with_regions(&data, window, 7.0, &regions);
+            let direct = EntropyProfile::compute(&data, window, 7.0);
+
+            assert_eq!(profile.windows, direct.windows);
+            assert_eq!(
+                profile.windows_above_threshold,
+                direct.windows_above_threshold
+            );
+            assert!((profile.overall - direct.overall).abs() < 1e-9);
+            assert!((profile.max_window - direct.max_window).abs() < 1e-9);
+
+            for (slot, &(start, end)) in maxima.iter().zip(&regions) {
+                let slice = data.get(start..end).unwrap_or_default();
+                match (slot, max_window(slice, window)) {
+                    (Some(actual), Some(expected)) => {
+                        assert!((actual.entropy - expected.entropy).abs() < 1e-9);
+                        assert_eq!(actual.offset, start + expected.offset);
+                        assert_eq!(actual.windows, expected.windows);
+                    }
+                    (None, None) => {}
+                    _ => panic!("region {start}..{end}: window presence differs"),
+                }
+            }
         }
     }
 

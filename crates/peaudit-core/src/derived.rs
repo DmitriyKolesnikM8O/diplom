@@ -20,8 +20,8 @@
 //! disagree because they scanned different ranges.
 
 use crate::entropy::{
-    EntropyProfile, HIGH_ENTROPY_THRESHOLD, WINDOW_SPIKE_THRESHOLD, max_window, shannon_entropy,
-    shannon_entropy_regions,
+    EntropyProfile, HIGH_ENTROPY_THRESHOLD, WINDOW_SPIKE_THRESHOLD, WindowMax, max_window,
+    profile_with_regions, shannon_entropy, shannon_entropy_regions,
 };
 use crate::limits::Limits;
 use crate::pe::section;
@@ -98,8 +98,38 @@ impl Derived {
             .collect();
 
         let mut code_budget = ScanBudget::new(data.len());
-        let code_window =
-            measure_code_window(data, file, limits.max_entropy_window, &mut code_budget);
+        let window_size = limits.max_entropy_window;
+        // One scan answers both questions — the file-wide profile and the best
+        // window per executable section — when the section ranges allow it.
+        // Overlapping or out-of-prefix ranges fall back to two passes, where the
+        // budget already makes the second pass cheap.
+        let (window_entropy, code_window) =
+            match code_regions(data, file, scanned.len(), &mut code_budget) {
+                Some(regions) => {
+                    let ranges: Vec<(usize, usize)> = regions
+                        .iter()
+                        .map(|&(start, end, _)| (start, end))
+                        .collect();
+                    let (profile, maxima) =
+                        profile_with_regions(scanned, window_size, WINDOW_SPIKE_THRESHOLD, &ranges);
+                    (profile, best_code_window(&regions, &maxima))
+                }
+                None => {
+                    let mut fallback_budget = ScanBudget::new(data.len());
+                    (
+                        EntropyProfile::compute(scanned, window_size, WINDOW_SPIKE_THRESHOLD),
+                        measure_code_window(data, file, window_size, &mut fallback_budget),
+                    )
+                }
+            };
+        // The profile already counted every byte of the scanned prefix. When the
+        // prefix is the whole file, that count is the file entropy; counting the
+        // same bytes a second time would double the pass for no new information.
+        let file_entropy = if scanned.len() == data.len() {
+            window_entropy.overall
+        } else {
+            shannon_entropy(data)
+        };
 
         Self {
             headers_size: HeadersSize::compute(file),
@@ -107,12 +137,8 @@ impl Derived {
             overlay,
             checksum: ChecksumInfo::compute(data, file),
             section_entropy,
-            file_entropy: shannon_entropy(data),
-            window_entropy: EntropyProfile::compute(
-                scanned,
-                limits.max_entropy_window,
-                WINDOW_SPIKE_THRESHOLD,
-            ),
+            file_entropy,
+            window_entropy,
             code_window,
             overlay_entropy: OverlayEntropy {
                 entropy: shannon_entropy_regions(&regions),
@@ -325,6 +351,84 @@ fn measure_code_window(
         }
     }
 
+    best
+}
+
+/// Executable section ranges that one entropy scan can measure together.
+///
+/// Returns [`None`] when a single scan cannot answer for every section: the
+/// ranges overlap, one starts before the previous one ends, or one extends past
+/// `scanned_len` — the prefix the window profile covers. The caller then falls
+/// back to [`measure_code_window`], which measures each section on its own.
+///
+/// Ranges are clipped by `budget` in table order, exactly as the per-section
+/// pass does, so a malformed file that points many headers at the same bytes
+/// yields the same regions in both paths.
+fn code_regions(
+    data: &[u8],
+    file: &PeFile,
+    scanned_len: usize,
+    budget: &mut ScanBudget,
+) -> Option<Vec<(usize, usize, usize)>> {
+    let mut regions = Vec::new();
+    for (index, section) in file.sections.iter().enumerate() {
+        if section.characteristics & section::SCN_MEM_EXECUTE == 0 {
+            continue;
+        }
+        let Some(bytes) = section_bytes(data, section) else {
+            continue;
+        };
+        let granted = budget.take(bytes.len());
+        if granted == 0 {
+            continue;
+        }
+        let start = usize::try_from(u64::from(section.pointer_to_raw_data)).ok()?;
+        let end = start.checked_add(granted)?;
+        if end > scanned_len {
+            return None;
+        }
+        regions.push((start, end, index));
+    }
+
+    // A section table is usually sorted, but nothing requires it. Sorting here
+    // lets an unsorted-but-disjoint table take the fast path; the section index
+    // travels with the range, so the result still names the right section.
+    regions.sort_unstable_by_key(|&(start, _, _)| start);
+    let mut previous_end = 0usize;
+    for &(start, end, _) in &regions {
+        if start < previous_end {
+            return None;
+        }
+        previous_end = end;
+    }
+    Some(regions)
+}
+
+/// Picks the highest-entropy window across the measured regions.
+///
+/// Ties keep the earlier section, matching [`measure_code_window`]: the section
+/// index and the offset must not depend on which of two equal windows the scan
+/// happened to visit first.
+fn best_code_window(
+    regions: &[(usize, usize, usize)],
+    maxima: &[Option<WindowMax>],
+) -> Option<CodeWindow> {
+    let mut best: Option<CodeWindow> = None;
+    for (&(_, _, index), measured) in regions.iter().zip(maxima) {
+        let Some(measured) = measured else {
+            continue;
+        };
+        // `profile_with_regions` reports the offset in the scanned prefix, which
+        // starts at file offset zero, so no per-region adjustment is needed.
+        let candidate = CodeWindow {
+            section: index,
+            offset: measured.offset as u64,
+            entropy: measured.entropy,
+        };
+        if best.is_none_or(|current| candidate.entropy > current.entropy) {
+            best = Some(candidate);
+        }
+    }
     best
 }
 
