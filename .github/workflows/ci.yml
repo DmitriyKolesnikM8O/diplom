@@ -54,6 +54,31 @@ jobs:
       - name: Build release
         run: cargo build --workspace --release --locked
 
+  perf:
+    name: perf budget (informative)
+    runs-on: ubuntu-latest
+    # Numbers from a shared runner are noisy, so this job reports rather than
+    # gates. A real budget gate would need a dedicated host and a stable
+    # baseline; the thesis figures are measured that way.
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: perf
+
+      - name: Stage timings and memory
+        run: cargo run --release -p peaudit-core --example perf --locked
+
   msrv:
     name: check (MSRV 1.85)
     runs-on: ubuntu-latest
