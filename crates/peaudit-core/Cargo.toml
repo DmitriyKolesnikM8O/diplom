@@ -21,3 +21,8 @@ sha2.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 proptest = "1"
+criterion.workspace = true
+
+[[bench]]
+name = "analysis"
+harness = false
