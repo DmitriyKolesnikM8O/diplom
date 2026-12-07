@@ -71,7 +71,7 @@ impl TreeBounds {
         family: "resource-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -213,7 +213,7 @@ impl PayloadEntropy {
         family: "resource-entropy",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

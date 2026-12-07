@@ -79,7 +79,7 @@ impl DirectoryOutsideImage {
         family: "import-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -155,7 +155,7 @@ impl UnterminatedDescriptors {
         family: "import-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -216,7 +216,7 @@ impl BrokenThunks {
         family: "import-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -360,7 +360,7 @@ impl MissingOrOrdinalImports {
         family: "import-shape",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -449,7 +449,7 @@ impl RemoteApiSet {
         family: "import-apis",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

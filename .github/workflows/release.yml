@@ -1,0 +1,117 @@
+name: Release
+
+# Тег ставит человек: workflow только собирает то, что уже помечено, и публикует
+# артефакты. Поэтому здесь нет ни вычисления версии, ни создания тега — версия
+# берётся из имени тега, а `--verify-tag` не даёт выпустить релиз «на пустом месте».
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build
+        run: cargo build -p peaudit-cli -p peaudit-ffi --release --locked
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          stage="peaudit-${GITHUB_REF_NAME}-${TARGET}"
+          mkdir -p "$stage"
+          cp target/release/peaudit "$stage/"
+          cp target/release/libpeaudit_ffi.so target/release/libpeaudit_ffi.a "$stage/"
+          cp include/peaudit.h docs/report.schema.json README.md CHANGELOG.md "$stage/"
+          cp LICENSE-MIT LICENSE-APACHE "$stage/"
+          tar -czf "${stage}.tar.gz" "$stage"
+          sha256sum "${stage}.tar.gz" > "${stage}.tar.gz.sha256"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = "peaudit-$env:GITHUB_REF_NAME-$env:TARGET"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item target/release/peaudit.exe $stage
+          Copy-Item target/release/peaudit_ffi.dll $stage
+          Get-ChildItem target/release/peaudit_ffi.lib, target/release/peaudit_ffi.dll.lib `
+            -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
+          Copy-Item include/peaudit.h, docs/report.schema.json, README.md, CHANGELOG.md $stage
+          Copy-Item LICENSE-MIT, LICENSE-APACHE $stage
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip"
+          $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $stage.zip" | Out-File -Encoding ascii "$stage.zip.sha256"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            peaudit-*.tar.gz
+            peaudit-*.tar.gz.sha256
+            peaudit-*.zip
+            peaudit-*.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            --title "peaudit $GITHUB_REF_NAME" \
+            --generate-notes

@@ -53,7 +53,7 @@ impl CallbacksPresent {
         family: "tls-shape",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -102,7 +102,7 @@ impl OutsideImage {
         family: "tls-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -203,7 +203,7 @@ impl NonExecutableCallback {
         family: "tls-bounds",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -280,7 +280,7 @@ impl UnterminatedCallbacks {
         family: "tls-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

@@ -58,7 +58,7 @@ impl DirectoryOutsideImage {
         family: "export-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -123,7 +123,7 @@ impl BrokenForwarder {
         family: "export-bounds",
         profiles: SPEC_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -206,7 +206,7 @@ impl InconsistentArrays {
         family: "export-arrays",
         profiles: SPEC_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

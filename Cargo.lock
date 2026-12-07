@@ -586,7 +586,7 @@ checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
 name = "peaudit-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "peaudit-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "criterion",
  "md-5",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "peaudit-ffi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "peaudit-core",
  "serde",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "cbindgen",
  "goblin",

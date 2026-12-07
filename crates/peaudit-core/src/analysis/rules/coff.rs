@@ -36,7 +36,7 @@ impl SectionCount {
         family: "coff-section-count",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -91,7 +91,7 @@ impl MachineMagic {
         family: "coff-machine-magic",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

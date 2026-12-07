@@ -83,7 +83,7 @@ impl OverlayPresent {
         family: "overlay-presence",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -131,7 +131,7 @@ impl OverlayEntropy {
         family: "overlay-entropy",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -186,7 +186,7 @@ impl OverlaySignature {
         family: "overlay-signature",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -251,7 +251,7 @@ impl HugeOverlay {
         family: "overlay-size",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -308,7 +308,7 @@ impl NestedImage {
         family: "overlay-nested",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

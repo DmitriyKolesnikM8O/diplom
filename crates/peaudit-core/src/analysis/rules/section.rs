@@ -46,7 +46,7 @@ impl RawBeyondFile {
         family: "section-raw-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -110,7 +110,7 @@ impl EmptyVirtualSize {
         family: "section-virtual-size",
         profiles: SPEC_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -165,7 +165,7 @@ impl UnalignedRawSize {
         family: "section-raw-bounds",
         profiles: SPEC_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -225,7 +225,7 @@ impl VirtualOverlap {
         family: "section-overlap",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -301,7 +301,7 @@ impl WritableExecutable {
         family: "section-permissions",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -350,7 +350,7 @@ impl RawInsideHeaders {
         family: "section-raw-bounds",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -424,7 +424,7 @@ impl TrailingEmptySections {
         family: "section-virtual-size",
         profiles: SPEC_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -503,7 +503,7 @@ impl HiddenBetweenSections {
         family: "section-hidden-data",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 

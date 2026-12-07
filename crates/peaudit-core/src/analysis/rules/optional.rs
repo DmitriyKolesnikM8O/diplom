@@ -31,7 +31,7 @@ impl ImageSize {
         family: "optional-image-size",
         profiles: SPEC_LOADER,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -88,7 +88,7 @@ impl HeadersSize {
         family: "optional-headers-size",
         profiles: SPEC_LOADER,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -163,7 +163,7 @@ impl FileAlignment {
         family: "optional-alignment",
         profiles: SPEC_LOADER,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -243,7 +243,7 @@ impl SectionAlignment {
         family: "optional-alignment",
         profiles: SPEC_LOADER,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -304,7 +304,7 @@ impl EntryPoint {
         family: "optional-entry-point",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -427,7 +427,7 @@ impl Checksum {
         family: "optional-checksum",
         profiles: SPEC_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
@@ -483,7 +483,7 @@ impl HeadersBeyondFile {
         family: "optional-headers-size",
         profiles: SPEC_LOADER_SECURITY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
-        since: "0.1.0",
+        since: "1.0.0",
     };
 }
 
