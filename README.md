@@ -32,18 +32,30 @@
 
 ## Статус
 
-Готовы ядро и первая версия инструмента: безопасный `Reader`, парсер заголовков
-PE/COFF с partial parsing, RVA-маппинг, checksum, энтропия, overlay, движок
-правил с 15 правилами, отчёт со схемой v1.0 и CLI (`scan`, `batch`, `rules`,
-`schema`). Следующие шаги — Rich Header, импорты/экспорты/ресурсы, расширение
-каталога правил.
+Версия 1.0.0: фазы 0–12 плана работ закрыты.
 
-План работ и текущий прогресс — [`materials/roadmap.md`](materials/roadmap.md).
-Каталог запланированных правил — [`materials/rules_catalog.md`](materials/rules_catalog.md).
+- **Парсер.** DOS/COFF/optional header, таблица секций, RVA-маппинг в трёх
+  моделях (спецификация, загрузчик, «максимум virtual/raw»), импорты, экспорты,
+  ресурсы, TLS, debug, таблица сертификатов, Rich Header, overlay, контрольная
+  сумма, энтропия файла, секций и скользящего окна.
+- **Правила.** 54 правила и диагностики парсера; каждая находка несёт поле,
+  смещение, ожидание и фактическое значение.
+- **Отчёт.** Схема 1.4: три вердикта, детерминированный порядок, JSON/JSONL.
+- **Интерфейсы.** CLI (`scan`, `batch`, `rules`, `schema`, `version`) и C ABI
+  на `.dll`/`.so`.
+- **Проверено на корпусах.** 1000 файлов System32 — 0 падений и 0 структурных
+  ложных срабатываний; Corkami — 52/52 ожидаемых срабатываний. Методика,
+  цифры и оговорки — [`docs/experiments/`](docs/experiments/).
+
+Дальше — сравнение с `pefile`/Manalyze/DIE и упаковка релиза: фаза 13 в
+[`materials/roadmap.md`](materials/roadmap.md). Каталог запланированных правил —
+[`materials/rules_catalog.md`](materials/rules_catalog.md).
 
 ## Быстрый старт
 
-Требуется Rust (stable, edition 2024). Версия закреплена в `rust-toolchain.toml`.
+Требуется Rust 1.88 или новее (edition 2024). Версия закреплена в
+`rust-toolchain.toml`, MSRV объявлен в `Cargo.toml` и проверяется отдельной
+job'ой CI.
 
 ```powershell
 # все проверки: форматирование, clippy, тесты, документация
@@ -78,7 +90,7 @@ cargo xtask experiment --dataset all --limit 1000
 # один файл: сводка, три вердикта, находки с полем и смещением
 peaudit scan .\file.exe
 
-# полный отчёт по схеме v1.0
+# полный отчёт по схеме v1.4
 peaudit scan .\file.exe --json --output report.json
 
 # файл из stdin: `Get-Content -Raw` испортил бы двоичные данные
