@@ -733,6 +733,17 @@ pub fn goblin_worker(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Child process: prints `peaudit`'s header-level view as JSON.
+///
+/// The counterpart of [`goblin_worker`] for the analogue comparison: external
+/// tools return their own header model, so the driver needs the same four
+/// fields from `peaudit` in a machine-readable form.
+pub fn peaudit_worker(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read(path)?;
+    println!("{}", serde_json::to_string(&peaudit_view(&bytes))?);
+    Ok(())
+}
+
 /// Parses bytes with `goblin`, catching a panic inside the child process.
 fn goblin_parse(bytes: &[u8]) -> GoblinRecord {
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| goblin::pe::PE::parse(bytes)));

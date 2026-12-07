@@ -46,6 +46,11 @@
 - **Проверено на корпусах.** 1000 файлов System32 — 0 падений и 0 структурных
   ложных срабатываний; Corkami — 52/52 ожидаемых срабатываний. Методика,
   цифры и оговорки — [`docs/experiments/`](docs/experiments/).
+- **Сравнено с аналогами.** `pefile`, Manalyze и Detect It Easy прогнаны на тех
+  же файлах: падений 0 у всех, отличие — в доле файлов, для которых инструмент
+  не даёт модели (1.8% у `peaudit` и `pefile`, 11.0% у Manalyze, 19.8% у
+  `goblin` на Corkami). См.
+  [`2026-12-07-phase13-analogues`](docs/experiments/2026-12-07-phase13-analogues/README.md).
 
 Дальше — сравнение с `pefile`/Manalyze/DIE и упаковка релиза: фаза 13 в
 [`materials/roadmap.md`](materials/roadmap.md). Каталог запланированных правил —

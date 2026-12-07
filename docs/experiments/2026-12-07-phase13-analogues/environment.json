@@ -1,0 +1,42 @@
+{
+  "tool": "peaudit",
+  "version": "peaudit 1.0.0 (report schema 1.4)",
+  "date_utc": "2026-12-07",
+  "os": "windows",
+  "arch": "AMD64",
+  "os_version": "Windows-11-10.0.22000-SP0",
+  "cpu": "AMD64 Family 23 Model 24 Stepping 1, AuthenticAMD",
+  "python": "3.13.2",
+  "pefile": "2024.8.26",
+  "goblin": "via `xtask goblin-worker`, version pinned by Cargo.lock",
+  "diec": {
+    "release": "https://github.com/horsicq/DIE-engine/releases/tag/4.0.0",
+    "asset": "die_win64_4.0.0.zip",
+    "reports": "die 4.0.0"
+  },
+  "manalyze": {
+    "release": "https://github.com/JusticeRage/Manalyze/releases/tag/v1.0.0",
+    "asset": "manalyze-v1.0.0-windows-x64.zip",
+    "published": "2026-07-21",
+    "reports": "Manalyze 0.9 (Ivan Kwiatkowski, GPLv3 License)"
+  },
+  "commit": "ac7d8dd",
+  "dirty": true,
+  "state_note": "прогон выполнен на ac7d8dd с ещё не сохранённым харнессом tools/analogues/run.py; харнесс и отчёт вошли в репозиторий следующим коммитом",
+  "datasets": {
+    "corkami": {
+      "directory": "corpus/corkami/PE/bin",
+      "commit": "6d277c83efdceb6916ee8c6efe6ff0639cc6193f",
+      "files": 227,
+      "note": "PE-расширения (exe/dll/sys/scr/cpl), как в `xtask experiment`"
+    },
+    "system32": {
+      "listing": "docs/experiments/2026-12-04-phase11/system32/summary.csv",
+      "files": 1000,
+      "note": "та же выборка, что в фазе 11"
+    }
+  },
+  "jobs": 8,
+  "timeout_seconds": 30,
+  "harness": "tools/analogues/run.py"
+}

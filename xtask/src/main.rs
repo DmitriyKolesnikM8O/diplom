@@ -36,6 +36,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let path = args.next().ok_or("usage: xtask goblin-worker <file>")?;
             experiment::goblin_worker(&path)
         }
+        Some("peaudit-worker") => {
+            let path = args.next().ok_or("usage: xtask peaudit-worker <file>")?;
+            experiment::peaudit_worker(&path)
+        }
         Some("help") | None => {
             print_help();
             Ok(())
