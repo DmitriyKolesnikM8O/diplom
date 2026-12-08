@@ -73,6 +73,11 @@ cargo deny --all-features check
 cargo build --workspace --release
 ```
 
+`cargo xtask ci` повторяет job'ы CI, но не запускает то, что идёт минутами:
+soak на миллионе мутированных входов (`cargo xtask soak`, отдельный
+еженедельный job) и сборку под 32-битную цель (job `test (i686)`). Сам soak —
+`#[ignore]`-тест, поэтому в обычном `cargo test` его нет.
+
 ## Проверка на корпусах
 
 ```powershell

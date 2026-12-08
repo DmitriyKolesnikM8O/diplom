@@ -102,8 +102,8 @@ jobs:
       - name: Check
         run: cargo check --workspace --all-targets --locked
 
-  check-32bit:
-    name: check (i686)
+  test-32bit:
+    name: test (i686)
     runs-on: ubuntu-latest
 
     steps:
@@ -111,19 +111,23 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install Rust
-        # Проверяет, что код не полагается на 64-битный usize.
+        # Проверяет, что код не полагается на 64-битный usize: не только
+        # собирается, но и проходит тесты 32-битной сборкой.
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
           targets: i686-unknown-linux-gnu
+
+      - name: Install 32-bit libc
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: i686
 
-      - name: Check
-        run: cargo check --workspace --all-targets --locked --target i686-unknown-linux-gnu
+      - name: Test
+        run: cargo test --workspace --locked --target i686-unknown-linux-gnu
 
   ffi:
     name: ffi smoke (ubuntu)

@@ -1,0 +1,44 @@
+name: Soak
+
+on:
+  schedule:
+    # Weekly, Monday 03:17 UTC: the run takes minutes, not seconds, and needs
+    # no interaction, so it does not belong on every push.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: soak
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  soak:
+    name: stability soak (release, 1M inputs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: soak
+
+      # The soak is `#[ignore]` so that `cargo test` stays fast; without this
+      # job the "0 panics on a million mutated inputs" claim would rest on a
+      # manual run.
+      - name: Run the soak
+        run: cargo xtask soak

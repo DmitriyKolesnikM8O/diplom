@@ -23,6 +23,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     match args.next().as_deref() {
         Some("ci") => ci(),
+        Some("soak") => soak(),
         Some("rules-doc") => rules_doc(),
         Some("ffi-header") => ffi_header(args.next().as_deref() == Some("--check")),
         Some("fixture") => fixture(),
@@ -68,6 +69,24 @@ fn ci() -> Result<(), Box<dyn std::error::Error>> {
         "-D warnings",
     )?;
     Ok(())
+}
+
+/// Runs the long stability soak, which `cargo test` skips as `#[ignore]`.
+///
+/// A soak that never runs proves nothing, so CI has a scheduled job that calls
+/// this task; locally it is the same command.
+fn soak() -> Result<(), Box<dyn std::error::Error>> {
+    run_cargo(&[
+        "test",
+        "-p",
+        "peaudit-core",
+        "--release",
+        "--test",
+        "soak",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ])
 }
 
 fn rules_doc() -> Result<(), Box<dyn std::error::Error>> {
@@ -149,6 +168,7 @@ Usage: cargo xtask <task>
 
 Tasks:
   ci          Run the same checks as CI (fmt, clippy, test, doc)
+  soak        Run the ignored stability soak (release, 1M mutated inputs)
   rules-doc   Regenerate docs/rules.md from RuleMeta
   ffi-header  Regenerate include/peaudit.h (`--check` verifies only)
   fixture     Regenerate testdata/minimal-pe32.exe from PeBuilder
