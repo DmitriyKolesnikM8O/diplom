@@ -92,17 +92,19 @@ impl Rule for FileEntropy {
     }
 }
 
-/// `PE-ENT-002`: a section looks packed or encrypted.
+/// `PE-ENT-002`: an executable section looks packed or encrypted.
 pub struct SectionEntropyRule;
 
 impl SectionEntropyRule {
     const META: RuleMeta = RuleMeta {
         id: "PE-ENT-002",
         title: "Высокая энтропия секции",
-        description: "Секция больше 4 КиБ имеет энтропию выше 7.2 бит на байт. Сжатый или \
-                      зашифрованный код неотличим по распределению байт от случайного, а \
-                      большой объём исключает совпадение. Для секции ресурсов уверенность \
-                      понижена: сжатые ресурсы — обычное дело, но и они заслуживают взгляда.",
+        description: "Исполняемая секция больше 4 КиБ имеет энтропию выше 7.2 бит на байт. \
+                      Сжатый или зашифрованный код неотличим по распределению байт от \
+                      случайного, а большой объём исключает совпадение. Секции данных не \
+                      проверяются: сжатые ресурсы и плотные таблицы — обычное дело, за них \
+                      отвечает PE-RES-002, и смешивать их с кодом значило бы выдавать ложные \
+                      срабатывания.",
         severity: Severity::Medium,
         confidence: Confidence::Medium,
         category: Category::Entropy,
@@ -123,9 +125,17 @@ impl Rule for SectionEntropyRule {
             if entry.data.size < MIN_MEASURED_SIZE || entry.entropy <= HIGH_ENTROPY_THRESHOLD {
                 continue;
             }
+            // Code is where packing shows: a section that cannot run is data,
+            // and compressed data is not an anomaly.
+            let Some(header) = ctx.file.sections.get(entry.index) else {
+                continue;
+            };
+            if !header.is_executable() {
+                continue;
+            }
 
             let section = name(ctx, entry.index);
-            let mut finding = Self::META
+            let finding = Self::META
                 .finding(format!(
                     "Секция #{} {section} имеет энтропию {:.2} бит/байт на {} байт",
                     entry.index, entry.entropy, entry.data.size
@@ -136,9 +146,6 @@ impl Rule for SectionEntropyRule {
                         .expected(format!("<= {HIGH_ENTROPY_THRESHOLD}"))
                         .actual(format!("{:.4}", entry.entropy)),
                 );
-            if section == ".rsrc" {
-                finding.confidence = Confidence::Low;
-            }
             out.push(finding);
         }
     }
@@ -373,6 +380,13 @@ mod tests {
         assert!(builder.patch_u32(entry + 20, pointer));
     }
 
+    /// Marks an existing entry as initialised data: readable, not executable.
+    fn set_data_flags(builder: &mut PeBuilder, index: usize) {
+        let entry = builder.sections_offset() + index * section::SECTION_HEADER_SIZE;
+        let flags = section::SCN_CNT_INITIALIZED_DATA | section::SCN_MEM_READ;
+        assert!(builder.patch_u32(entry + 36, flags));
+    }
+
     #[test]
     fn a_plain_image_has_no_entropy_findings() {
         assert!(run_all(PeBuilder::pe32().bytes()).is_empty());
@@ -401,6 +415,20 @@ mod tests {
 
         let ids = run_all(&bytes);
         assert!(ids.contains(&"PE-ENT-002"), "{ids:?}");
+    }
+
+    #[test]
+    fn a_high_entropy_data_section_is_not_pe_ent_002() {
+        let mut builder = PeBuilder::pe32();
+        set_raw(&mut builder, 0, 0x200, 0x1000);
+        set_data_flags(&mut builder, 0);
+        let mut bytes = builder.into_bytes();
+        bytes.resize(0x1200, 0);
+        fill_random(&mut bytes, 0x200, 0x1000);
+
+        // Compressed resources and dense tables live here: not a packing signal.
+        let ids = run_all(&bytes);
+        assert!(!ids.contains(&"PE-ENT-002"), "{ids:?}");
     }
 
     #[test]

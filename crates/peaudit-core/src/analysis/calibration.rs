@@ -20,8 +20,6 @@ pub const DOCUMENTED_SYSTEM_FINDINGS: &[&str] = &[
     "PE-RICH-003",
     // Memory-write plus remote-thread imports: this is how debuggers work.
     "PE-IMP-005",
-    // Compressed resources (PNG icons, ICC profiles, RCDATA manifests).
-    "PE-RES-002",
     // TLS callbacks are a runtime mechanism, not a verdict.
     "PE-TLS-001",
     // Absolute PDB paths that record the build agent layout.
@@ -38,8 +36,13 @@ pub fn is_documented_system_finding(id: &str) -> bool {
 }
 
 /// Returns `true` when the finding is a structural rule rather than a
-/// measurement from the entropy family.
+/// measurement of byte distribution.
+///
+/// `PE-RES-002` measures payload entropy exactly like `PE-ENT-*` measures
+/// section, file and window entropy, so it belongs on the measurement side: a
+/// compressed icon is not a conformance defect, and counting it as one inflates
+/// both the false-positive rate and the score.
 #[must_use]
 pub fn is_structural(id: &str) -> bool {
-    !id.starts_with("PE-ENT-")
+    !(id.starts_with("PE-ENT-") || id == "PE-RES-002")
 }

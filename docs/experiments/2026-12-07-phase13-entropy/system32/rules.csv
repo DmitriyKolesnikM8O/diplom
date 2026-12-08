@@ -1,0 +1,10 @@
+id,severity,expected,matched,observed
+PE-DBG-002,info,0,0,24
+PE-ENT-001,low,0,0,2
+PE-ENT-002,medium,0,0,1
+PE-ENT-003,medium,0,0,8
+PE-IMP-005,info,0,0,2
+PE-OPT-008,low,0,0,1
+PE-RES-002,info,0,0,50
+PE-RICH-003,info,0,0,4
+PE-TLS-001,info,0,0,13

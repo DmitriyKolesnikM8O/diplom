@@ -12,8 +12,12 @@
 //! reports it as `limit.exceeded`. A finding would repeat one event (ADR-0005).
 //!
 //! Entropy of a payload is a heuristic, not a conformance check: compressed
-//! resources are normal, so the rule is `Low` with medium confidence and only
-//! looks at payloads large enough for the measurement to mean something.
+//! resources are normal, so the rule aggregates the payloads of one section
+//! into a single informational finding. The report points at the place where
+//! packed data may sit, but the score stays silent: an icon PNG and an
+//! encrypted blob look the same to Shannon entropy.
+
+use std::collections::BTreeMap;
 
 use crate::analysis::finding::{Category, Confidence, Severity};
 use crate::analysis::profile::{SECURITY_ONLY, SPEC_LOADER_SECURITY};
@@ -26,7 +30,7 @@ use super::PE_SPEC;
 /// Payloads at or below this size are too small for an entropy verdict.
 const MIN_PAYLOAD_SIZE: u64 = 4096;
 
-/// Maximum number of entropy findings one pass reports.
+/// Maximum number of sections one pass reports.
 const MAX_REPORTED: usize = 8;
 
 /// File offset of the resource directory entry (index 2).
@@ -50,6 +54,15 @@ fn leaf_label(entry: &ResourceEntry) -> String {
         ResourceName::Id(id) => format!("id {id}"),
         ResourceName::Name(name) => format!("имя @ {:#x}", name.offset),
     }
+}
+
+/// Section name for a message; `<unnamed>` when the name is not valid UTF-8.
+fn section_name<'a>(ctx: &'a AnalysisContext<'_>, index: usize) -> &'a str {
+    ctx.file
+        .sections
+        .get(index)
+        .and_then(|section| section.name_str())
+        .unwrap_or("<unnamed>")
 }
 
 /// `PE-RES-001`: the tree cycles, runs past the file, or is too deep.
@@ -196,7 +209,11 @@ impl Rule for TreeBounds {
     }
 }
 
-/// `PE-RES-002`: a resource payload looks packed or encrypted.
+/// `PE-RES-002`: many resource payloads of one section look packed or encrypted.
+///
+/// The rule reports the section, not every payload: eight compressed icons in
+/// `.rsrc` are one observation about that section, and a list of eight findings
+/// would repeat the same measurement and inflate the entropy family's score.
 pub struct PayloadEntropy;
 
 impl PayloadEntropy {
@@ -204,17 +221,29 @@ impl PayloadEntropy {
         id: "PE-RES-002",
         title: "Высокая энтропия ресурса",
         description: "Payload ресурса больше 4 КиБ имеет энтропию выше 7.2 бит на байт. \
-                      Сжатые и зашифрованные ресурсы встречаются легитимно, поэтому правило \
-                      описательное: оно отмечает место, где могут лежать упакованные данные, \
-                      но не утверждает, что они вредоносны.",
-        severity: Severity::Low,
+                      Сжатые и зашифрованные данные неотличимы по распределению байт, а \
+                      легитимные ресурсы (PNG-иконки, манифесты, ICC-профили) сжаты почти \
+                      всегда, поэтому правило информационное: оно указывает место, где могут \
+                      лежать упакованные данные, и не влияет на score. Payload'ы одной секции \
+                      сводятся в одну находку — это одно наблюдение, а не N дефектов.",
+        severity: Severity::Info,
         confidence: Confidence::Medium,
         category: Category::Resource,
-        family: "resource-entropy",
+        family: "entropy-section",
         profiles: SECURITY_ONLY,
         references: &[PE_SPEC, "materials/rules_catalog.md"],
         since: "1.0.0",
     };
+}
+
+/// The highest-entropy payload of one section, kept for a single finding.
+struct SectionGroup {
+    count: usize,
+    max_entropy: f64,
+    max_label: String,
+    max_rva: u32,
+    max_size: u32,
+    max_offset: Option<u64>,
 }
 
 impl Rule for PayloadEntropy {
@@ -231,13 +260,12 @@ impl Rule for PayloadEntropy {
         // point thousands of leaves at the same payload, and the rule must stay
         // linear in the input size.
         let mut budget = ctx.data.len() as u64;
-        let mut reported = 0usize;
+        // `None` collects payloads that no section maps, which the model allows
+        // even though the loader would not reach them.
+        let mut groups: BTreeMap<Option<usize>, SectionGroup> = BTreeMap::new();
 
-        for node in &tree.nodes {
+        'payloads: for node in &tree.nodes {
             for entry in node.leaves() {
-                if reported >= MAX_REPORTED {
-                    return;
-                }
                 let Some(data) = leaf_data(entry) else {
                     continue;
                 };
@@ -249,8 +277,10 @@ impl Rule for PayloadEntropy {
                 if size <= MIN_PAYLOAD_SIZE {
                     continue;
                 }
+                // The budget is spent even on payloads that turn out to be
+                // plain: the scan has read their bytes either way.
                 if size > budget {
-                    return;
+                    break 'payloads;
                 }
                 budget = budget.saturating_sub(size);
                 let Some(start) = data.file_offset else {
@@ -270,23 +300,62 @@ impl Rule for PayloadEntropy {
                     continue;
                 }
 
-                out.push(
-                    Self::META
-                        .finding(format!(
-                            "Ресурс {} (RVA {:#x}, {} байт) имеет энтропию {entropy:.2} бит/байт",
-                            leaf_label(entry),
-                            data.rva,
-                            data.size
-                        ))
-                        .with_evidence(
-                            field("resources.data[].entropy")
-                                .at_opt(data.entry_file_offset)
-                                .expected(format!("<= {HIGH_ENTROPY_THRESHOLD} бит/байт"))
-                                .actual(format!("{entropy:.2} бит/байт")),
-                        ),
-                );
-                reported = reported.saturating_add(1);
+                let group = groups
+                    .entry(ctx.file.section_index_of_rva(data.rva))
+                    .or_insert_with(|| SectionGroup {
+                        count: 0,
+                        max_entropy: 0.0,
+                        max_label: String::new(),
+                        max_rva: data.rva,
+                        max_size: data.size,
+                        max_offset: None,
+                    });
+                group.count = group.count.saturating_add(1);
+                if entropy > group.max_entropy {
+                    group.max_entropy = entropy;
+                    group.max_label = leaf_label(entry);
+                    group.max_rva = data.rva;
+                    group.max_size = data.size;
+                    group.max_offset = data.entry_file_offset;
+                }
             }
+        }
+
+        for (section, group) in groups.into_iter().take(MAX_REPORTED) {
+            let place = match section {
+                Some(index) => format!("Секция #{index} {}", section_name(ctx, index)),
+                None => "Вне секций".to_owned(),
+            };
+            let (message, actual) = if group.count == 1 {
+                (
+                    format!(
+                        "{place}: ресурс {} (RVA {:#x}, {} байт) имеет энтропию {:.2} бит/байт",
+                        group.max_label, group.max_rva, group.max_size, group.max_entropy
+                    ),
+                    format!("{:.2} бит/байт", group.max_entropy),
+                )
+            } else {
+                (
+                    format!(
+                        "{place}: payload ресурсов выше {HIGH_ENTROPY_THRESHOLD} бит/байт — {}, \
+                         максимум {:.2} (RVA {:#x}, {} байт)",
+                        group.count, group.max_entropy, group.max_rva, group.max_size
+                    ),
+                    format!(
+                        "{}, максимум {:.2} бит/байт",
+                        group.count, group.max_entropy
+                    ),
+                )
+            };
+
+            out.push(
+                Self::META.finding(message).with_evidence(
+                    field("resources.data[].entropy")
+                        .at_opt(group.max_offset)
+                        .expected(format!("<= {HIGH_ENTROPY_THRESHOLD} бит/байт"))
+                        .actual(actual),
+                ),
+            );
         }
     }
 }
@@ -300,9 +369,10 @@ pub(crate) static RULES: &[&dyn Rule] = &[&BOUNDS, &ENTROPY];
 #[cfg(test)]
 #[allow(clippy::indexing_slicing)] // each test asserts the expected length before indexing
 mod tests {
-    use super::{MIN_PAYLOAD_SIZE, RULES};
+    use super::{ENTROPY, MIN_PAYLOAD_SIZE, RULES};
+    use crate::analysis::finding::Severity;
     use crate::analysis::rules::test_support;
-    use crate::pe::optional;
+    use crate::pe::{optional, section};
     use crate::testutil::PeBuilder;
 
     /// File offset of the only section's raw data in the fixture.
@@ -335,6 +405,14 @@ mod tests {
         assert!(builder.patch_bytes(offset, &bytes));
     }
 
+    /// Sets the virtual and raw sizes of an existing section entry.
+    fn set_raw(builder: &mut PeBuilder, index: usize, pointer: u32, size: u32) {
+        let entry = builder.sections_offset() + index * section::SECTION_HEADER_SIZE;
+        assert!(builder.patch_u32(entry + 8, size));
+        assert!(builder.patch_u32(entry + 16, size));
+        assert!(builder.patch_u32(entry + 20, pointer));
+    }
+
     /// A resource directory with one payload of `size` bytes at RVA 0x1100.
     fn one_resource(size: u32) -> Vec<u8> {
         let mut builder = PeBuilder::pe32();
@@ -343,6 +421,71 @@ mod tests {
         write_root(&mut builder, 10, 0x40);
         write_data_entry(&mut builder, RAW + 0x40, 0x1100, size);
         builder.into_bytes()
+    }
+
+    /// Distance between two payloads inside the single `.text` section.
+    const PAYLOAD_STRIDE: usize = 0x2000;
+
+    /// A resource directory with `count` leaves, each with its own payload.
+    ///
+    /// Every payload lies inside the one section, so the rule has to group them:
+    /// one section means one finding, and the payloads must be distinct or the
+    /// fixture would describe a single payload three times.
+    fn several_resources(size: u32, count: usize) -> Vec<u8> {
+        let mut builder = PeBuilder::pe32();
+        let raw_size = u32::try_from(PAYLOAD_STRIDE.saturating_mul(count)).unwrap_or(0);
+        // The section has to have room for every payload and its RVA.
+        set_raw(&mut builder, 0, 0x200, raw_size);
+        set_resource_directory(&mut builder, 0x1000, 0x100);
+
+        let mut header = [0u8; 16];
+        header[14..16].copy_from_slice(&u16::try_from(count).unwrap_or(0).to_le_bytes());
+        assert!(builder.patch_bytes(RAW, &header));
+
+        const FIRST_RVA: u32 = 0x1100;
+        for index in 0..count {
+            let index32 = u32::try_from(index).unwrap_or(0);
+            let target = 0x40 + 16 * index32;
+            let mut entry = [0u8; 8];
+            entry[0..4].copy_from_slice(&(10 + index32).to_le_bytes());
+            entry[4..8].copy_from_slice(&target.to_le_bytes());
+            assert!(builder.patch_bytes(RAW + 16 + 8 * index, &entry));
+
+            let rva = FIRST_RVA
+                .saturating_add(index32.saturating_mul(u32::try_from(PAYLOAD_STRIDE).unwrap_or(0)));
+            let data_at = RAW.saturating_add(usize::try_from(target).unwrap_or(0));
+            write_data_entry(&mut builder, data_at, rva, size);
+        }
+
+        let mut bytes = builder.into_bytes();
+        let total = RAW.saturating_add(usize::try_from(raw_size).unwrap_or(0));
+        bytes.resize(total, 0);
+
+        // Deterministic pseudo-random fill: every byte value occurs evenly.
+        let mut state = 0x1234_5678u32;
+        let payload = usize::try_from(size).unwrap_or(0);
+        for index in 0..count {
+            let start = RAW + 0x100 + index.saturating_mul(PAYLOAD_STRIDE);
+            let Some(slot) = bytes.get_mut(start..start.saturating_add(payload)) else {
+                continue;
+            };
+            for byte in slot {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *byte = (state >> 24) as u8;
+            }
+        }
+        bytes
+    }
+
+    /// Grows `bytes` to hold the payload and fills the tail with every byte value.
+    fn with_payload(mut bytes: Vec<u8>, size: usize) -> Vec<u8> {
+        bytes.resize(RAW + 0x100 + size, 0);
+        let mut state = 0x1234_5678u32;
+        for byte in &mut bytes[RAW + 0x100..] {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *byte = (state >> 24) as u8;
+        }
+        bytes
     }
 
     /// Runs every resource rule and returns the identifiers that fired.
@@ -381,17 +524,27 @@ mod tests {
     fn a_high_entropy_payload_is_pe_res_002() {
         let size = u32::try_from(MIN_PAYLOAD_SIZE + 1024).unwrap_or(0);
         let payload = usize::try_from(size).unwrap_or(0);
-        let mut bytes = one_resource(size);
         // The declared payload must actually exist: grow the file up to its end.
-        bytes.resize(RAW + 0x100 + payload, 0);
-        // Deterministic pseudo-random fill: every byte value occurs evenly.
-        let mut state = 0x1234_5678u32;
-        for byte in &mut bytes[RAW + 0x100..] {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            *byte = (state >> 24) as u8;
-        }
+        let bytes = with_payload(one_resource(size), payload);
         assert_eq!(bytes.len(), RAW + 0x100 + payload);
 
         assert_eq!(run_all(&bytes), ["PE-RES-002"]);
+    }
+
+    #[test]
+    fn payloads_of_one_section_are_reported_once() {
+        let size = u32::try_from(MIN_PAYLOAD_SIZE + 1024).unwrap_or(0);
+        let bytes = several_resources(size, 3);
+
+        let findings = test_support::run_bytes(&ENTROPY, &bytes);
+        assert_eq!(findings.len(), 1, "{:?}", findings.as_slice());
+        let finding = findings.as_slice().first();
+        assert_eq!(finding.map(|f| f.id), Some("PE-RES-002"));
+        assert_eq!(finding.map(|f| f.severity), Some(Severity::Info));
+        assert!(
+            finding.is_some_and(|f| f.message.contains("payload ресурсов выше")),
+            "{:?}",
+            findings.as_slice()
+        );
     }
 }

@@ -128,22 +128,23 @@ fn describe(file: &PeFile) -> String {
 ///   `WriteProcessMemory` and `CreateRemoteThread` because that is how a
 ///   debugger works. The rule is a zero-weight note precisely so that this
 ///   combination is visible without being treated as evidence.
-/// - `PE-RES-002`: 78 payloads on 63 system images are above 7.2 bits/byte.
-///   They are compressed resources (PNG icons, ICC colour profiles, manifests
-///   stored as `RT_RCDATA`); the rule is `Low` with medium confidence for
-///   exactly this reason and only points at where packed data may live.
-/// - `PE-TLS-001`: 11 system images declare TLS callbacks. Presence alone is an
+/// - `PE-RES-002`: 50 resource sections on 50 system images carry a payload
+///   above 7.2 bits/byte. They are compressed resources (PNG icons, ICC
+///   colour profiles, manifests stored as `RT_RCDATA`); the rule is `Info` with
+///   zero weight for exactly this reason, and it measures bytes rather than
+///   conformance, so it is not part of the structural metric.
+/// - `PE-TLS-001`: 13 system images declare TLS callbacks. Presence alone is an
 ///   `Info` note with zero weight: Windows uses the mechanism for runtime
 ///   initialisation, and the same mechanism is popular in anti-debugging.
-/// - `PE-DBG-002`: 21 system images embed an absolute PDB path such as
+/// - `PE-DBG-002`: 24 system images embed an absolute PDB path such as
 ///   `c:\constructicon\builds\...` or `D:\a\_work\1\s\...`. That is how a build
 ///   agent lays out its output, not a defect; the rule is an `Info` note with
 ///   zero weight that only records where the image was built.
-/// - `PE-RICH-003`: 5 images (`AuthFWSnapin.dll`, `fhuxapi.dll`,
-///   `Microsoft.Windows.Storage.Core.dll`, `TsWpfWrp.exe`,
-///   `Windows.Help.Runtime.dll`) carry a CodeView PDB but no Rich header. The
-///   Rich header is a linker fingerprint, not a loader requirement, and an image
-///   may legitimately be relinked or stripped; the rule is a zero-weight note.
+/// - `PE-RICH-003`: 4 images (`AuthFWSnapin.dll`, `altspace.dll`,
+///   `fhuxadapter.dll`, `fhuxpresentation.dll`) carry a CodeView PDB but no Rich
+///   header. The Rich header is a linker fingerprint, not a loader requirement,
+///   and an image may legitimately be relinked or stripped; the rule is a
+///   zero-weight note.
 ///
 /// Any other structural finding on a system image is treated as a false
 /// positive until proven otherwise.
